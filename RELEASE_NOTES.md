@@ -1,25 +1,15 @@
-## Vision ICLVD v1.6.0 — Multimedia Pro (Pixabay + YouTube + Papelera), Peticiones de Oración A4, Grabadora por Partes, Pre-Culto y Salida Transparente OBS
+## Vision ICLVD v1.7.0 — Audio Pro (Lectura Bíblica en Vivo + BM25 + USB/Zoom), Grabadora Continua sin Cortes, Multimedia Espiritual, Lista Drag & Drop y Editor Mejorado
 
 ### Novedades destacadas
-- **Folletos con Scroll Infinito Continuo (50 en 50):** Desliza los **1.183 mensajes únicos** de forma fluida sin botones de paginación, igual que en Alabanzas, más salto rápido por año (`'47`–`'65`).
-- **Multimedia Pro (Pixabay Fotos & Videos, YouTube, Carpetas y Papelera):**
-  - Integración de **Pixabay** (fotos panorámicas HD y videos `.mp4` en bucle con API Key gratuita opcional) junto a Wikimedia Commons, Openverse y NASA.
-  - Nuevo reproductor **YouTube** en Multimedia para proyectar enlaces como **Presentación (con audio)** o **Fondo en Bucle (silenciado)**.
-  - Carpeta predeterminada renombrada a **General**, selector rápido **Mover a carpeta** en cada tarjeta y nueva **🗑️ Papelera de Reciclaje** en la barra superior con **Restaurar**, **Borrar definitivo** y **Vaciar Papelera**.
-  - Interfaz depurada sin botones duplicados (un solo botón de Ajustes y una barra unificada en Multimedia).
-- **Módulo de Peticiones de Oración (WhatsApp, Zoom, WiFi y PDF A4 en 4 Tarjetas):**
-  - Importa peticiones copiadas directamente desde **WhatsApp** o **Zoom Chat** limpiando fechas y encabezados automáticamente, o recíbelas en vivo desde los celulares de los diáconos por WiFi local (`🙏 Petición`).
-  - Genera en 1 clic un **PDF tamaño A4 dividido en 4 tarjetas recortables (2×2)** con líneas punteadas de corte y letra grande para entregar al pastor en el púlpito, o proyéctalas con un clic.
-- **Avisos Broadcast Glass & Sugerencias del Tabernáculo:**
-  - Nuevo diseño de cintillo flotante oscuro translúcido (*Broadcast Glass*), elegante y discreto.
-  - Sugerencias listas en 1 clic: *Reunión de Síndicos*, *Reunión de Directiva*, *Reunión de Iglesia*, *Ofrenda de apoyo a la transmisión internacional* y campo editable *La limpieza semanal del Tabernáculo corresponde a: [nombre]*.
-- **Grabadora del Culto por Partes (WhatsApp) + Pre-Culto + Lower Thirds OBS:**
-  - Graba el **Culto Completo** y separa segmentos (**Alabanzas**, **Predicación**, **Oración**) en audio Opus ligero (~28 MB/h) listo para enviar a los grupos de WhatsApp.
-  - **Cuenta Regresiva Pre-Culto** personalizable a pantalla completa sobre el fondo o ambiente activo.
-  - Nueva salida transparente **`/stream-overlay`** (Lower Thirds) para **OBS Studio, ManyCam, vMix o Zoom** sin recargar el proyector.
-
-### Correcciones clave
-- Corregida la política CSP que impedía ver las miniaturas de imágenes en línea dentro de la app de escritorio.
-- Corregido el enlace «Sitio Oficial» en Ajustes para abrir la web oficial en Vercel (`https://vision-iclvd.vercel.app/`).
-- Corregida la condición de carrera que impedía guardar correctamente las carpetas personalizadas en Multimedia y eliminados los botones duplicados en barra superior, lateral y Ajustes.
-- Actualizada la cifra oficial del catálogo a **1.183 mensajes únicos (~178.000 párrafos)** en toda la aplicación y la landing page.
+- **Detector de Audio Pro más legible e inteligente:**
+  - Reconocimiento continuo en tiempo real (sin quedarse congelado esperando silencios largos) y preset 1-clic para **Whisper / Groq** directo desde tu consola **USB Audio CODEC** o **Audio de Zoom**.
+  - **Detector de Lectura Bíblica en Vivo:** reconoce el versículo exacto aunque el pastor no haya dicho la cita (ej. al leer *"Cuán hermosos son sobre los montes..."* sugiere directo **Isaías 52:7**).
+  - **Citas de Folletos ordenadas por relevancia real (`BM25`)** proyectando el párrafo completo, y nueva vista clara de **3 columnas** (*Alabanzas · Biblia · Folletos*) con botones **Abrir** y **Proyectar**.
+- **Grabadora del Culto Continua sin Cortes:**
+  - Ahora es global: puedes cambiar libremente entre Alabanzas, Biblia, Mensajes o Multimedia y la grabación **jamás se interrumpe**, con cápsula `🔴 REC` en la barra superior para cortar partes al instante.
+- **Multimedia Online 100% Espiritual:**
+  - Diccionario espiritual ampliado (*adoración, unción, paz, avivamiento, altar, gloria*), filtro anti-ruido secular y colección curada de videos reverentes en bucle (cielos, nubes, estrellas y amaneceres).
+- **Lista de Culto Amplia + Arrastrar y Soltar con el Mouse:**
+  - Aprovecha todo el alto de la columna derecha sin doble scroll, botón **`⤢ Ampliar Lista`**, numeración, indicador **En pantalla**, reordenamiento arrastrando con el mouse (`⋮⋮`) y atajo `Alt + ↑/↓`.
+- **Editor de Letras Directo a Texto + Etiquetas Elegantes de Estrofa / Coro / Puente:**
+  - Abre predeterminado en **Editar Letra / Texto** y separa automáticamente encabezados (`ESTROFA:`, `CORO:`, `PUENTE:`) para mostrarlos como una insignia pequeña y elegante sin mezclarlos con la letra gigante.

@@ -125,9 +125,9 @@ export function detectBibleReferences(transcript, bibliaData = []) {
 
   for (const [canonicalBook, aliases] of BOOK_PATTERNS) {
     for (const alias of aliases) {
-      // Busca: <libro> [capitulo|cap]? <num> [versiculo|verso|versos|v|:|y|al]? <num>?
+      // Busca: <libro> [capitulo|cap]? <num> [versiculo|verso|versos|en su verso|v|:|y|al]? <num>?
       const re = new RegExp(
-        `\\b${alias.replace(/\s+/g, '\\s+')}\\s+(?:capitulo\\s+|cap\\.?\\s+)?(\\d{1,3})(?:\\s*(?::|versiculos?\\s+|versos?\\s+|v\\.?\\s+|\\s+)(\\d{1,3}))?`,
+        `\\b${alias.replace(/\s+/g, '\\s+')}\\s+(?:capitulo\\s+|cap\\.?\\s+)?(\\d{1,3})(?:\\s*(?::|en\\s+su\\s+vers[io]culo\\s+|en\\s+su\\s+verso\\s+|versiculos?\\s+|versos?\\s+|v\\.?\\s+|\\s+)(\\d{1,3}))?`,
         'g'
       );
       let m;

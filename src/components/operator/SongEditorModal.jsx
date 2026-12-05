@@ -93,7 +93,7 @@ export default function SongEditorModal({
   onClose,
   onNotify,
 }) {
-  const [editorMode, setEditorMode] = useState('visual'); // 'visual' | 'texto'
+  const [editorMode, setEditorMode] = useState('texto'); // 'texto' | 'visual'
   const [showPreview, setShowPreview] = useState(false);
   const [selectedChord, setSelectedChord] = useState(() => (songNote && songNote.trim()) || 'G');
   const [customChord, setCustomChord] = useState('');
@@ -357,19 +357,8 @@ export default function SongEditorModal({
           {/* Barra de modos y herramientas de acordes */}
           <div className="bg-zinc-950/70 border border-white/[0.08] rounded-2xl p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              {/* Switcher Modo Visual vs Modo Texto */}
+              {/* Switcher Modo Texto (predeterminado) vs Modo Visual */}
               <div className="inline-flex rounded-xl bg-zinc-900 border border-zinc-800 p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setEditorMode('visual')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                    editorMode === 'visual'
-                      ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40'
-                      : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  <MousePointerClick size={13} /> Clic en Palabra (Fácil)
-                </button>
                 <button
                   type="button"
                   onClick={() => setEditorMode('texto')}
@@ -380,6 +369,17 @@ export default function SongEditorModal({
                   }`}
                 >
                   <FileText size={13} /> Editar Letra / Texto
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditorMode('visual')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                    editorMode === 'visual'
+                      ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <MousePointerClick size={13} /> Clic en Palabra (Acordes)
                 </button>
               </div>
 

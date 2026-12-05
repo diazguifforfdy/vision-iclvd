@@ -436,50 +436,70 @@ ipcMain.handle('images/import-paths', async (_event, payload) => {
   }
 });
 
-// Traductor ligero español → inglés para búsquedas de fondos panorámicos HD
+// Traductor espiritual español → inglés para búsquedas de fondos panorámicos HD y videos reverentes
 function normalizeOnlineQuery(raw) {
   const dict = {
-    cielo: 'sky',
-    cielos: 'sky',
-    atardecer: 'sunset',
-    amanecer: 'sunrise',
-    nubes: 'clouds',
-    nube: 'cloud',
-    montana: 'mountain',
-    montanas: 'mountains',
-    bosque: 'forest',
-    luz: 'light',
-    rayos: 'sunbeams',
-    oceano: 'ocean',
-    mar: 'ocean',
-    agua: 'water',
-    lago: 'lake',
-    noche: 'night',
-    estrellas: 'stars',
-    estrellada: 'starry',
-    galaxia: 'galaxy',
-    universo: 'nebula',
-    cruz: 'cross',
-    fe: 'cross sunset',
-    iglesia: 'church',
-    biblia: 'bible',
-    fuego: 'fire',
-    llama: 'flame',
-    paloma: 'dove',
-    pan: 'bread',
-    vino: 'wine',
-    trigo: 'wheat',
-    santa: 'communion',
-    cena: 'bread wine',
-    abstracto: 'abstract',
-    oscuro: 'dark',
-    dorado: 'golden',
-    naturaleza: 'nature',
-    paisaje: 'landscape',
-    flores: 'flowers',
-    campo: 'field',
-    camino: 'road',
-    desierto: 'desert',
+    cielo: 'sky clouds',
+    cielos: 'sky clouds',
+    atardecer: 'sunset sky',
+    amanecer: 'sunrise mountain',
+    nubes: 'clouds sunlight',
+    nube: 'clouds',
+    montana: 'mountain sunrise',
+    montanas: 'mountains landscape',
+    bosque: 'forest sunlight',
+    luz: 'sunbeams light',
+    rayos: 'sunbeams clouds',
+    oceano: 'calm ocean horizon',
+    mar: 'calm ocean horizon',
+    agua: 'calm water lake',
+    lago: 'calm lake reflection',
+    rio: 'peaceful river nature',
+    noche: 'starry night sky',
+    estrellas: 'starry night sky',
+    estrellada: 'milky way stars',
+    galaxia: 'nebula stars space',
+    universo: 'nebula stars',
+    cruz: 'cross sunset sky',
+    fe: 'cross sunrise sky',
+    iglesia: 'church sunlight',
+    biblia: 'open bible light',
+    fuego: 'golden light warm',
+    llama: 'candle light warm',
+    paloma: 'white dove sky',
+    pan: 'bread wheat',
+    vino: 'grapevine wheat',
+    trigo: 'golden wheat field',
+    santa: 'bread wine wheat',
+    cena: 'bread wine wheat',
+    adoracion: 'golden sky sunbeams clouds',
+    alabanza: 'sunrise sky light rays',
+    uncion: 'golden light rays clouds',
+    espiritu: 'white dove clouds light',
+    paz: 'calm lake mountains sunrise',
+    oracion: 'quiet sunrise mountain sky',
+    avivamiento: 'golden sunbeams clouds sky',
+    gracia: 'sunrise ocean calm light',
+    altar: 'church light candle warm',
+    pacto: 'rainbow sky landscape',
+    gloria: 'sunbeams clouds heaven',
+    santo: 'heavenly clouds sunbeams',
+    esperanza: 'sunrise horizon landscape',
+    creacion: 'nature mountains sky sunrise',
+    abstracto: 'abstract light bokeh',
+    oscuro: 'dark starry night',
+    dorado: 'golden sunlight',
+    naturaleza: 'nature landscape',
+    paisaje: 'landscape sunrise',
+    flores: 'meadow flowers sunlight',
+    campo: 'wheat field sunrise',
+    camino: 'peaceful path nature',
+    desierto: 'desert sunrise sky',
+    viajes: 'map',
+    israel: 'israel map',
+    jerusalen: 'jerusalem',
+    tabernaculo: 'tabernacle',
+    pablo: 'paul missionary map',
   };
   const clean = String(raw || '')
     .toLowerCase()
@@ -487,11 +507,77 @@ function normalizeOnlineQuery(raw) {
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9\s]/g, ' ')
     .trim();
-  if (!clean) return 'sunset sky';
+  if (!clean) return 'sunset sky clouds';
   const words = clean.split(/\s+/).filter(Boolean);
   const translated = words.map((w) => dict[w] || w).join(' ');
   return translated || clean;
 }
+
+const SECULAR_NOISE_RE =
+  /\b(bikini|lingerie|sexy|nude|alcohol|beer|vodka|whiskey|cocktail|bar|nightclub|party|disco|casino|gambling|poker|cigarette|smoking|vape|weapon|gun|rifle|war|blood|gore|horror|zombie|skeleton|halloween|witch|magic|occult|tariff|politics|protest|riot|traffic|highway|car crash|meme|cartoon|selfie|fashion|makeup|advertisement|banner|sale|discount)\b/i;
+
+function isSpiritualSafeItem(item) {
+  if (!item) return false;
+  const text = `${item.title || ''} ${item.creator || ''}`;
+  return !SECULAR_NOISE_RE.test(text);
+}
+
+// Colección curada de videos reverentes en bucle (100% dominio público / NASA / paisajes puros)
+// Garantiza resultados espirituales y limpios incluso sin configurar API Key de Pixabay.
+const CURATED_SPIRITUAL_VIDEOS = [
+  {
+    id: 'curated-clouds-1',
+    title: 'Nubes de Gloria en Movimiento (Cielo Dorado)',
+    url: 'https://upload.wikimedia.org/wikipedia/commons/transcoded/3/3e/Clouds_timelapse_at_sunset.webm/Clouds_timelapse_at_sunset.webm.480p.vp9.webm',
+    thumbnail: 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3e/Clouds_timelapse_at_sunset.webm/640px--Clouds_timelapse_at_sunset.webm.jpg',
+    width: 1280,
+    height: 720,
+    duration: 24,
+    creator: 'Galería Espiritual Curada',
+    source: 'curated-video',
+    kind: 'video',
+    tags: 'clouds sky sunset worship gloria nubes',
+  },
+  {
+    id: 'curated-stars-nasa',
+    title: 'Cielo Estrellado y Galaxia (Creación)',
+    url: 'https://images-assets.nasa.gov/video/GSFC_20180906_TESS_m13022_Sky/GSFC_20180906_TESS_m13022_Sky~small.mp4',
+    thumbnail: 'https://images-assets.nasa.gov/video/GSFC_20180906_TESS_m13022_Sky/GSFC_20180906_TESS_m13022_Sky~thumb.jpg',
+    width: 1280,
+    height: 720,
+    duration: 30,
+    creator: 'NASA · Creación',
+    source: 'curated-video',
+    kind: 'video',
+    tags: 'stars night sky galaxy creation estrellas noche',
+  },
+  {
+    id: 'curated-aurora-nasa',
+    title: 'Aurora Celestial desde el Espacio (Adoración)',
+    url: 'https://images-assets.nasa.gov/video/ISS042-E-267289_Aurora/ISS042-E-267289_Aurora~small.mp4',
+    thumbnail: 'https://images-assets.nasa.gov/video/ISS042-E-267289_Aurora/ISS042-E-267289_Aurora~thumb.jpg',
+    width: 1280,
+    height: 720,
+    duration: 25,
+    creator: 'NASA · Creación',
+    source: 'curated-video',
+    kind: 'video',
+    tags: 'aurora light worship adoration night gloria luz',
+  },
+  {
+    id: 'curated-earth-sunrise',
+    title: 'Amanecer sobre la Tierra (Luz y Esperanza)',
+    url: 'https://images-assets.nasa.gov/video/ISS030-E-180000_Sunrise/ISS030-E-180000_Sunrise~small.mp4',
+    thumbnail: 'https://images-assets.nasa.gov/video/ISS030-E-180000_Sunrise/ISS030-E-180000_Sunrise~thumb.jpg',
+    width: 1280,
+    height: 720,
+    duration: 20,
+    creator: 'NASA · Creación',
+    source: 'curated-video',
+    kind: 'video',
+    tags: 'sunrise light hope earth amanecer esperanza luz',
+  },
+];
 
 async function fetchJsonWithTimeout(url, headers = {}, timeoutMs = 9500) {
   const controller = new AbortController();
@@ -514,7 +600,7 @@ async function searchWikimediaCommons(query) {
     `&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=720&format=json`;
   const data = await fetchJsonWithTimeout(
     wikiUrl,
-    { 'User-Agent': 'Vision-ICLVD/1.4 (https://github.com/diazguifforfdy/vision-iclvd)' }
+    { 'User-Agent': 'Vision-ICLVD/1.7 (https://github.com/diazguifforfdy/vision-iclvd)' }
   );
   const pages = Object.values(data?.query?.pages || {});
   return pages
@@ -526,7 +612,7 @@ async function searchWikimediaCommons(query) {
       const w = Number(info.width) || 0;
       const h = Number(info.height) || 0;
       if (w > 0 && w < 700) return null;
-      if (w > 0 && h > 0 && w < h) return null; // Preferir panorámicas horizontales
+      if (w > 0 && h > 0 && w < h) return null;
       return {
         id: `wiki-${p.pageid}`,
         title: String(p.title || '').replace(/^File:/i, '').replace(/\.[^.]+$/, '').replace(/_/g, ' ').slice(0, 80),
@@ -538,7 +624,7 @@ async function searchWikimediaCommons(query) {
         source: 'wikimedia',
       };
     })
-    .filter(Boolean);
+    .filter((it) => it && isSpiritualSafeItem(it));
 }
 
 async function searchOpenverse(query, strictWide = false) {
@@ -546,7 +632,7 @@ async function searchOpenverse(query, strictWide = false) {
   const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page_size=28${wideParam}&mature=false`;
   const data = await fetchJsonWithTimeout(
     url,
-    { 'User-Agent': 'Vision-ICLVD/1.4 (https://github.com/diazguifforfdy/vision-iclvd)' }
+    { 'User-Agent': 'Vision-ICLVD/1.7 (https://github.com/diazguifforfdy/vision-iclvd)' }
   );
   if (!data || !Array.isArray(data.results)) return [];
   return data.results
@@ -568,12 +654,13 @@ async function searchOpenverse(query, strictWide = false) {
       height: Number(r.height) || 0,
       creator: String(r.creator || ''),
       source: String(r.source || 'openverse'),
-    }));
+    }))
+    .filter(isSpiritualSafeItem);
 }
 
 async function searchNasaImages(query) {
   const url = `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=image&page_size=18`;
-  const data = await fetchJsonWithTimeout(url, { 'User-Agent': 'Vision-ICLVD/1.4' });
+  const data = await fetchJsonWithTimeout(url, { 'User-Agent': 'Vision-ICLVD/1.7' });
   const rawItems = data?.collection?.items || [];
   return rawItems
     .map((item) => {
@@ -591,16 +678,46 @@ async function searchNasaImages(query) {
         source: 'nasa',
       };
     })
-    .filter(Boolean);
+    .filter((it) => it && isSpiritualSafeItem(it));
 }
 
-async function searchPixabayImages(query, apiKey) {
+async function searchNasaVideos(query) {
+  const url = `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=video&page_size=12`;
+  const data = await fetchJsonWithTimeout(url, { 'User-Agent': 'Vision-ICLVD/1.7' });
+  const rawItems = data?.collection?.items || [];
+  const out = [];
+  for (const item of rawItems.slice(0, 8)) {
+    const meta = item.data?.[0];
+    const thumb = (item.links || []).find((l) => l.render === 'image')?.href || '';
+    const title = String(meta?.title || 'Video Creación HD').slice(0, 80);
+    if (!meta?.nasa_id || !thumb) continue;
+    // Filtra videos de conferencias/personas y deja solo cielo, estrellas, tierra, sol, nubes
+    if (!/\b(earth|sky|star|nebula|galaxy|aurora|sun|cloud|cosmos|moon|sunrise|sunset)\b/i.test(`${title} ${meta?.description || ''}`)) {
+      continue;
+    }
+    const mp4Url = `https://images-assets.nasa.gov/video/${meta.nasa_id}/${meta.nasa_id}~small.mp4`;
+    out.push({
+      id: `nasav-${meta.nasa_id}`,
+      title,
+      url: mp4Url,
+      thumbnail: thumb,
+      width: 1280,
+      height: 720,
+      creator: 'NASA · Creación',
+      source: 'nasa-video',
+      kind: 'video',
+    });
+  }
+  return out;
+}
+
+async function searchPixabayImages(query, apiKey, category = 'backgrounds,nature,religion') {
   const key = String(apiKey || '').trim();
   if (!key) return [];
   const url =
     `https://pixabay.com/api/?key=${encodeURIComponent(key)}&q=${encodeURIComponent(query)}` +
-    `&image_type=photo&orientation=horizontal&safesearch=true&per_page=24`;
-  const data = await fetchJsonWithTimeout(url, { 'User-Agent': 'Vision-ICLVD/1.6' });
+    `&image_type=photo&orientation=horizontal&category=${encodeURIComponent(category)}&safesearch=true&per_page=24`;
+  const data = await fetchJsonWithTimeout(url, { 'User-Agent': 'Vision-ICLVD/1.7' });
   const hits = Array.isArray(data?.hits) ? data.hits : [];
   return hits
     .filter((h) => h && (h.largeImageURL || h.webformatURL))
@@ -614,7 +731,8 @@ async function searchPixabayImages(query, apiKey) {
       creator: h.user ? `Pixabay · ${h.user}` : 'Pixabay',
       source: 'pixabay',
       kind: 'image',
-    }));
+    }))
+    .filter(isSpiritualSafeItem);
 }
 
 async function searchPixabayVideos(query, apiKey) {
@@ -622,8 +740,8 @@ async function searchPixabayVideos(query, apiKey) {
   if (!key) return [];
   const url =
     `https://pixabay.com/api/videos/?key=${encodeURIComponent(key)}&q=${encodeURIComponent(query)}` +
-    `&safesearch=true&per_page=20`;
-  const data = await fetchJsonWithTimeout(url, { 'User-Agent': 'Vision-ICLVD/1.6' });
+    `&category=backgrounds,nature,places&safesearch=true&per_page=20`;
+  const data = await fetchJsonWithTimeout(url, { 'User-Agent': 'Vision-ICLVD/1.7' });
   const hits = Array.isArray(data?.hits) ? data.hits : [];
   return hits
     .map((h) => {
@@ -642,42 +760,10 @@ async function searchPixabayVideos(query, apiKey) {
         kind: 'video',
       };
     })
-    .filter(Boolean);
+    .filter((it) => it && isSpiritualSafeItem(it));
 }
 
-async function searchWikimediaVideos(query) {
-  const wikiUrl =
-    `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6` +
-    `&gsrsearch=${encodeURIComponent(`${query} filetype:video`)}&gsrlimit=20` +
-    `&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=640&format=json`;
-  const data = await fetchJsonWithTimeout(
-    wikiUrl,
-    { 'User-Agent': 'Vision-ICLVD/1.6 (https://github.com/diazguifforfdy/vision-iclvd)' }
-  );
-  const pages = Object.values(data?.query?.pages || {});
-  return pages
-    .map((p) => {
-      const info = p?.imageinfo?.[0];
-      if (!info || !info.url) return null;
-      const isVid = /\.(mp4|webm)$/i.test(info.url) || /^video\/(mp4|webm)/i.test(info.mime || '');
-      if (!isVid) return null;
-      return {
-        id: `wikiv-${p.pageid}`,
-        title: String(p.title || '').replace(/^File:/i, '').replace(/\.[^.]+$/, '').replace(/_/g, ' ').slice(0, 80),
-        url: info.url,
-        thumbnail: info.thumburl || '',
-        width: Number(info.width) || 1280,
-        height: Number(info.height) || 720,
-        creator: 'Wikimedia Commons Video',
-        source: 'wikimedia-video',
-        kind: 'video',
-      };
-    })
-    .filter(Boolean);
-}
-
-// Búsqueda resiliente de fondos panorámicos HD y videos en bucle libres de derechos
-// Soporta Pixabay (opcional con API key gratuita), Openverse, Wikimedia Commons y NASA Public Domain
+// Búsqueda resiliente de fondos panorámicos HD y videos en bucle 100% espirituales/reverentes
 ipcMain.handle('images/search-online', async (_event, rawPayload) => {
   const isObj = rawPayload && typeof rawPayload === 'object';
   const original = String(isObj ? rawPayload.query : rawPayload || '').trim();
@@ -689,13 +775,13 @@ ipcMain.handle('images/search-online', async (_event, rawPayload) => {
   const normalized = normalizeOnlineQuery(original);
   const words = normalized.split(/\s+/).filter((w) => w.length > 2);
   const shortQuery = words.slice(0, 2).join(' ') || normalized;
-  const primaryWord = words[0] || 'landscape';
+  const primaryWord = words[0] || 'sky';
 
   const seen = new Set();
   const collected = [];
   const appendUnique = (list) => {
     for (const it of list || []) {
-      if (!it || !it.url || seen.has(it.url)) continue;
+      if (!it || !it.url || seen.has(it.url) || !isSpiritualSafeItem(it)) continue;
       seen.add(it.url);
       collected.push(it);
       if (collected.length >= 24) break;
@@ -704,61 +790,60 @@ ipcMain.handle('images/search-online', async (_event, rawPayload) => {
 
   try {
     if (mediaType === 'video') {
-      const [pxVids, wikiVids] = await Promise.all([
+      const [pxVids, nasaVids] = await Promise.all([
         pixabayKey ? searchPixabayVideos(shortQuery, pixabayKey) : Promise.resolve([]),
-        searchWikimediaVideos(shortQuery),
+        searchNasaVideos(shortQuery),
       ]);
       appendUnique(pxVids);
-      appendUnique(wikiVids);
-      if (collected.length < 4 && primaryWord !== shortQuery) {
-        const [px2, w2] = await Promise.all([
-          pixabayKey ? searchPixabayVideos(primaryWord, pixabayKey) : Promise.resolve([]),
-          searchWikimediaVideos(primaryWord),
-        ]);
+      appendUnique(nasaVids);
+      if (collected.length < 4 && primaryWord !== shortQuery && pixabayKey) {
+        const px2 = await searchPixabayVideos(primaryWord, pixabayKey);
         appendUnique(px2);
-        appendUnique(w2);
       }
-      if (collected.length === 0) {
-        const fallback = await searchWikimediaVideos('clouds sky timelapse');
-        appendUnique(fallback);
-      }
+      // Siempre incluir videos curados espirituales que coincidan o como respaldo reverente
+      const qLower = `${original} ${normalized}`.toLowerCase();
+      const matchingCurated = CURATED_SPIRITUAL_VIDEOS.filter((v) =>
+        qLower.split(/\s+/).some((tok) => tok.length >= 3 && v.tags.includes(tok))
+      );
+      appendUnique(matchingCurated.length ? matchingCurated : CURATED_SPIRITUAL_VIDEOS);
       return {
         items: collected.slice(0, 24),
         pixabayActive: Boolean(pixabayKey),
       };
     }
 
-    // Modo imágenes: Pixabay (si hay clave) + Openverse + Wikimedia Commons en paralelo
-    const [px1, wiki1, ov1] = await Promise.all([
-      pixabayKey ? searchPixabayImages(shortQuery, pixabayKey) : Promise.resolve([]),
-      searchWikimediaCommons(shortQuery),
-      searchOpenverse(shortQuery, false),
+    // Modo imágenes: Pixabay (categoría espiritual/naturaleza) + Openverse + Wikimedia (priorizando mapas/lugares)
+    const isBiblicalMapQuery = /\b(map|israel|jerusalem|tabernacle|temple|exodus|paul|galilee|sinai|scroll)\b/i.test(normalized);
+    const [px1, ov1, wiki1] = await Promise.all([
+      pixabayKey ? searchPixabayImages(shortQuery, pixabayKey, isBiblicalMapQuery ? 'religion,places,backgrounds' : 'backgrounds,nature,religion') : Promise.resolve([]),
+      searchOpenverse(shortQuery, !isBiblicalMapQuery),
+      isBiblicalMapQuery ? searchWikimediaCommons(shortQuery) : Promise.resolve([]),
     ]);
     appendUnique(px1);
     appendUnique(ov1);
     appendUnique(wiki1);
 
-    // Intento 2 (relajación automática): si hubo pocos resultados, buscar por palabra clave principal
+    // Intento 2: si hubo pocos resultados, ampliar con palabra clave principal
     if (collected.length < 6 && primaryWord !== shortQuery) {
-      const [px2, wiki2, ov2] = await Promise.all([
+      const [px2, ov2, wiki2] = await Promise.all([
         pixabayKey ? searchPixabayImages(primaryWord, pixabayKey) : Promise.resolve([]),
-        searchWikimediaCommons(primaryWord),
         searchOpenverse(primaryWord, false),
+        searchWikimediaCommons(primaryWord),
       ]);
       appendUnique(px2);
-      appendUnique(wiki2);
       appendUnique(ov2);
+      appendUnique(wiki2);
     }
 
-    // Intento 3: NASA Images (ideal para cielo, estrellas, noche, galaxia, luz, nubes)
+    // Intento 3: NASA Images (cielos, estrellas, creación)
     if (collected.length < 6) {
       const nasa = await searchNasaImages(shortQuery);
       appendUnique(nasa);
     }
 
-    // Intento 4: Respaldo panorámico de naturaleza si la consulta era muy específica
+    // Intento 4: Respaldo panorámico reverente si no hubo resultados
     if (collected.length === 0) {
-      const fallback = await searchWikimediaCommons('sunset landscape');
+      const fallback = await searchOpenverse('sunset sky clouds landscape', true);
       appendUnique(fallback);
     }
 

@@ -1,15 +1,33 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  Mic, MicOff, MonitorSpeaker, Sparkles, ChevronDown, ChevronUp,
+  Mic, MonitorSpeaker, Sparkles, ChevronDown, ChevronUp,
   BookOpen, FileText, Play, ListPlus, Settings2, Trash2, Send, Volume2, Radio,
-  Music, Zap,
+  Music, Zap, ExternalLink, AlertCircle,
 } from 'lucide-react';
 import { detectBibleReferences, extractSermonTopics } from './sermonDetector';
 import { detectSungSong, detectActiveStanzaIndex } from './autoFollowEngine';
 import { getEnglishBookName, getEnglishVerseAsync } from '../biblia/bilingualBible';
-import { suggestBible } from '../../searchBible';
+import { suggestBible, matchLiveBibleReading } from '../../searchBible';
 
 const AUDIO_CFG_KEY = 'iclvd_live_audio_cfg_v1';
+
+const WHISPER_PRESETS = {
+  local: {
+    label: 'Whisper Local (Offline · 127.0.0.1:8080)',
+    endpoint: 'http://127.0.0.1:8080/inference',
+    model: 'whisper-1',
+  },
+  groq: {
+    label: 'Groq Whisper Turbo (Gratis · Lee USB/Zoom)',
+    endpoint: 'https://api.groq.com/openai/v1/audio/transcriptions',
+    model: 'whisper-large-v3-turbo',
+  },
+  openai: {
+    label: 'OpenAI Whisper (API)',
+    endpoint: 'https://api.openai.com/v1/audio/transcriptions',
+    model: 'whisper-1',
+  },
+};
 
 function loadAudioConfig() {
   try {
@@ -34,7 +52,9 @@ export default function LiveAudioAssistant({
   activeStanzaIndex = -1,
   modoBilingue = false,
   onProjectVerse,
+  onOpenBibleVerse,
   onProjectQuote,
+  onOpenMessage,
   onSelectSong,
   onSelectStanza,
   onAddToSetlist,
@@ -45,15 +65,20 @@ export default function LiveAudioAssistant({
   const [expanded, setExpanded] = useState(false);
   const [showConfig, setShowConfig] = useState(false);
 
-  // Modo del asistente: 'sugerir' (Copiloto seguro) | 'auto-biblia' | 'auto-culto' (Biblia + estrofas auto)
+  // Modo del asistente: 'sugerir' (Copiloto seguro) | 'auto-biblia' | 'auto-culto'
   const [autoMode, setAutoMode] = useState(savedCfg.autoMode || 'sugerir');
 
   // Fuente de audio y motor de transcripción
-  const [sourceMode, setSourceMode] = useState(savedCfg.sourceMode || 'system'); // 'system' (Zoom/PC loopback) | 'mic'
+  const [sourceMode, setSourceMode] = useState(savedCfg.sourceMode || 'mic'); // 'system' | 'mic'
   const [sttMode, setSttMode] = useState(savedCfg.sttMode || 'webspeech'); // 'webspeech' | 'whisper'
-  const [whisperEndpoint, setWhisperEndpoint] = useState(savedCfg.whisperEndpoint || 'http://127.0.0.1:8080/inference');
+  const [whisperPreset, setWhisperPreset] = useState(savedCfg.whisperPreset || 'groq');
+  const [whisperEndpoint, setWhisperEndpoint] = useState(
+    savedCfg.whisperEndpoint || WHISPER_PRESETS.groq.endpoint
+  );
   const [whisperApiKey, setWhisperApiKey] = useState(savedCfg.whisperApiKey || '');
-  const [whisperModel, setWhisperModel] = useState(savedCfg.whisperModel || 'whisper-1');
+  const [whisperModel, setWhisperModel] = useState(
+    savedCfg.whisperModel || WHISPER_PRESETS.groq.model
+  );
   const [language, setLanguage] = useState(savedCfg.language || 'es');
   const [audioDevices, setAudioDevices] = useState([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState(savedCfg.selectedDeviceId || '');
@@ -63,6 +88,7 @@ export default function LiveAudioAssistant({
   const [audioLevel, setAudioLevel] = useState(0);
   const [statusText, setStatusText] = useState('En espera');
   const [transcript, setTranscript] = useState('');
+  const [interimText, setInterimText] = useState('');
   const [manualInput, setManualInput] = useState('');
 
   // Sugerencias discretas
@@ -89,13 +115,14 @@ export default function LiveAudioAssistant({
       autoMode,
       sourceMode,
       sttMode,
+      whisperPreset,
       whisperEndpoint,
       whisperApiKey,
       whisperModel,
       language,
       selectedDeviceId,
     });
-  }, [autoMode, sourceMode, sttMode, whisperEndpoint, whisperApiKey, whisperModel, language, selectedDeviceId]);
+  }, [autoMode, sourceMode, sttMode, whisperPreset, whisperEndpoint, whisperApiKey, whisperModel, language, selectedDeviceId]);
 
   const refreshDevices = useCallback(async () => {
     try {
@@ -109,39 +136,64 @@ export default function LiveAudioAssistant({
     refreshDevices();
   }, [refreshDevices]);
 
-  // Analiza la transcripción acumulada (últimos ~450 caracteres) para detectar citas, alabanzas, estrofas y tema
+  const applyWhisperPreset = (presetKey) => {
+    setWhisperPreset(presetKey);
+    const meta = WHISPER_PRESETS[presetKey];
+    if (meta) {
+      setWhisperEndpoint(meta.endpoint);
+      setWhisperModel(meta.model);
+    }
+  };
+
+  // Analiza la transcripción acumulada (final + parcial en vivo) para detectar citas, lectura bíblica, alabanzas, estrofas y tema
   const analyzeTranscript = useCallback(async (fullText) => {
-    const recent = String(fullText || '').slice(-450);
+    const recent = String(fullText || '').slice(-550);
     if (!recent.trim()) return;
 
     // 1) Referencias bíblicas explícitas (100% offline, instantáneo)
     const explicitRefs = detectBibleReferences(recent, bibliaData);
 
-    // 1b) Modo Automático Bíblico: proyecta sola la última cita explícita de alta confianza
-    if ((autoMode === 'auto-biblia' || autoMode === 'auto-culto') && explicitRefs.length > 0 && onProjectVerse) {
-      const latest = explicitRefs[explicitRefs.length - 1];
-      if (latest && latest.ref && latest.ref !== lastAutoVerseRef.current) {
-        lastAutoVerseRef.current = latest.ref;
+    // 2) Detección de lectura bíblica en vivo aunque no diga el número (ej. "Cuán hermosos son sobre los montes...")
+    const liveReadingRefs = matchLiveBibleReading(recent, 3);
+
+    // Combinar explícitas + lectura en vivo con prioridad a exactas
+    const combinedVerses = [...explicitRefs];
+    for (const r of liveReadingRefs) {
+      if (!combinedVerses.some((e) => e.ref === r.ref)) {
+        combinedVerses.push(r);
+      }
+    }
+
+    // 2b) Modo Automático Bíblico: proyecta cita explícita o lectura bíblica de muy alta confianza
+    const autoCandidate =
+      explicitRefs[explicitRefs.length - 1] ||
+      (liveReadingRefs[0] && liveReadingRefs[0].confidence === 'lectura' && liveReadingRefs[0].score >= 0.72
+        ? liveReadingRefs[0]
+        : null);
+
+    if ((autoMode === 'auto-biblia' || autoMode === 'auto-culto') && autoCandidate && onProjectVerse) {
+      if (autoCandidate.ref && autoCandidate.ref !== lastAutoVerseRef.current) {
+        lastAutoVerseRef.current = autoCandidate.ref;
         let enText = '';
         let enRef = '';
         if (modoBilingue) {
           try {
-            enText = await getEnglishVerseAsync(latest.book, latest.chapter, latest.verse);
-            enRef = `${getEnglishBookName(latest.book)} ${latest.chapter}:${latest.verse}`;
+            enText = await getEnglishVerseAsync(autoCandidate.book, autoCandidate.chapter, autoCandidate.verse);
+            enRef = `${getEnglishBookName(autoCandidate.book)} ${autoCandidate.chapter}:${autoCandidate.verse}`;
           } catch { /* ignore */ }
         }
-        onProjectVerse(latest.text, latest.ref, enText, enRef);
-        onNotify?.(`⚡ Auto Biblia proyectó: ${latest.ref}`);
+        onProjectVerse(autoCandidate.text, autoCandidate.ref, enText, enRef);
+        onNotify?.(`⚡ Auto Biblia proyectó: ${autoCandidate.ref}`);
       }
     }
 
-    // 2) Detección de Alabanza cantada en vivo ("¿Qué está cantando el director?")
+    // 3) Detección de Alabanza cantada en vivo ("¿Qué está cantando el director?")
     if (Array.isArray(allSongs) && allSongs.length > 0) {
-      const detectedSongs = detectSungSong(recent, allSongs, 3);
+      const detectedSongs = detectSungSong(recent, allSongs, 4);
       setSongSuggestions(detectedSongs);
     }
 
-    // 2b) Auto-Follow de estrofas en la canción activa (solo en modo 'auto-culto')
+    // 3b) Auto-Follow de estrofas en la canción activa (solo en modo 'auto-culto')
     if (
       autoMode === 'auto-culto' &&
       Array.isArray(activeSongStanzas) &&
@@ -149,7 +201,7 @@ export default function LiveAudioAssistant({
       onSelectStanza
     ) {
       const now = Date.now();
-      if (now - lastAutoStanzaTsRef.current >= 2600) {
+      if (now - lastAutoStanzaTsRef.current >= 2400) {
         const match = detectActiveStanzaIndex(recent, activeSongStanzas, activeStanzaIndex);
         if (match && match.index !== activeStanzaIndex) {
           lastAutoStanzaTsRef.current = now;
@@ -159,12 +211,11 @@ export default function LiveAudioAssistant({
       }
     }
 
-    // 3) Extracción de temas/palabras clave del sermón
+    // 4) Extracción de temas/palabras clave del sermón
     const { keywords, query } = extractSermonTopics(recent, 5);
     setTopics(keywords);
 
-    // 4) Si no hubo cita exacta, busca versículos temáticos en el índice local de la Biblia
-    let combinedVerses = [...explicitRefs];
+    // 5) Respaldo temático en la Biblia si aún hay espacio
     if (query && combinedVerses.length < 4) {
       try {
         const semantic = suggestBible(query, 4) || [];
@@ -185,28 +236,33 @@ export default function LiveAudioAssistant({
     }
     setBibleSuggestions(combinedVerses.slice(0, 5));
 
-    // 5) Consulta discreta a mensajes.db (FTS5) cuando cambia el tema
+    // 6) Consulta a mensajes.db (FTS5 ordenado por BM25) cuando cambia el tema
     if (query && query !== lastQueryRef.current && window.electronAPI?.mensajes?.buscar) {
       lastQueryRef.current = query;
       try {
         const res = await window.electronAPI.mensajes.buscar(query);
         if (Array.isArray(res)) {
-          setMessageSuggestions(res.slice(0, 4));
+          // Prioriza párrafos reales del tema sobre títulos sueltos
+          const parrafos = res.filter((r) => r.tipo === 'parrafo' || r.texto_completo || r.snippet);
+          setMessageSuggestions((parrafos.length ? parrafos : res).slice(0, 4));
         }
       } catch { /* ignore */ }
     }
   }, [bibliaData, allSongs, activeSongStanzas, activeStanzaIndex, autoMode, modoBilingue, onProjectVerse, onSelectStanza, onNotify]);
 
+  // Dispara análisis tanto al llegar texto final como en vivo mientras habla (interimText)
   useEffect(() => {
-    if (!transcript.trim()) return;
-    const t = setTimeout(() => analyzeTranscript(transcript), 350);
+    const combined = `${transcript} ${interimText}`.trim();
+    if (!combined) return;
+    const t = setTimeout(() => analyzeTranscript(combined), 320);
     return () => clearTimeout(t);
-  }, [transcript, analyzeTranscript]);
+  }, [transcript, interimText, analyzeTranscript]);
 
   const stopListening = useCallback(() => {
     listeningRef.current = false;
     setListening(false);
     setAudioLevel(0);
+    setInterimText('');
     setStatusText('En espera');
 
     if (rafRef.current) {
@@ -237,7 +293,7 @@ export default function LiveAudioAssistant({
 
   useEffect(() => stopListening, [stopListening]);
 
-  // Inicia el ciclo de chunks para Whisper (Local Offline o API en nube)
+  // Inicia el ciclo de chunks para Whisper (Local Offline o Groq/OpenAI leyendo directo USB Audio CODEC / Zoom)
   const startWhisperLoop = useCallback((audioStream) => {
     if (!window.MediaRecorder) {
       setStatusText('MediaRecorder no soportado');
@@ -263,8 +319,7 @@ export default function LiveAudioAssistant({
       };
 
       mr.onstop = async () => {
-        // VAD ligero: si hubo silencio total en el bloque, evita enviar audio vacío
-        if (peakEnergyRef.current < 4 || chunks.length === 0) return;
+        if (peakEnergyRef.current < 3 || chunks.length === 0) return;
         peakEnergyRef.current = 0;
 
         try {
@@ -283,14 +338,14 @@ export default function LiveAudioAssistant({
             });
             if (res && res.ok && res.text) {
               const chunk = String(res.text).trim();
-              setTranscript((prev) => `${prev} ${chunk}`.trim().slice(-1500));
+              setTranscript((prev) => `${prev} ${chunk}`.trim().slice(-1800));
               if (onTranscriptChunk && chunk) onTranscriptChunk(chunk);
               setStatusText('Escuchando y analizando');
             } else if (res && res.error) {
               setStatusText(res.error);
             }
           }
-        } catch (err) {
+        } catch {
           setStatusText('Sin conexión a servidor Whisper');
         }
       };
@@ -300,18 +355,18 @@ export default function LiveAudioAssistant({
         if (mr.state === 'recording') {
           try { mr.stop(); } catch { /* ignore */ }
         }
-      }, 5500);
+      }, 3800);
     };
 
     recordChunk();
-    recorderTimerRef.current = setInterval(recordChunk, 6000);
+    recorderTimerRef.current = setInterval(recordChunk, 4000);
   }, [whisperEndpoint, whisperApiKey, whisperModel, language, onTranscriptChunk]);
 
-  // Inicia Web Speech API (reconocimiento continuo en vivo)
+  // Inicia Web Speech API (reconocimiento continuo en vivo con resultados parciales instantáneos)
   const startWebSpeech = useCallback(() => {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
-      setStatusText('Web Speech no disponible: usa modo Whisper o entrada manual');
+      setStatusText('Web Speech no disponible: cambia a Whisper');
       return;
     }
     const rec = new SpeechRec();
@@ -321,34 +376,45 @@ export default function LiveAudioAssistant({
 
     rec.onresult = (event) => {
       let finalChunk = '';
+      let currentInterim = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
+        const piece = event.results[i][0]?.transcript || '';
         if (event.results[i].isFinal) {
-          finalChunk += ' ' + event.results[i][0].transcript;
+          finalChunk += ' ' + piece;
+        } else {
+          currentInterim += ' ' + piece;
         }
       }
       if (finalChunk.trim()) {
         const chunk = finalChunk.trim();
-        setTranscript((prev) => `${prev} ${chunk}`.trim().slice(-1500));
+        setTranscript((prev) => `${prev} ${chunk}`.trim().slice(-1800));
+        setInterimText('');
         if (onTranscriptChunk) onTranscriptChunk(chunk);
+      } else {
+        setInterimText(currentInterim.trim().slice(-260));
       }
     };
     rec.onerror = (e) => {
       if (e.error === 'network') {
-        setStatusText('Web Speech requiere internet (cambia a Whisper local para modo offline)');
-      } else if (e.error !== 'no-speech') {
+        setStatusText('Web Speech requiere internet (cambia a Whisper para modo USB/Offline)');
+      } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
         setStatusText(`Audio activo (${e.error})`);
       }
     };
     rec.onend = () => {
       if (listeningRef.current) {
-        try { rec.start(); } catch { /* ignore */ }
+        setTimeout(() => {
+          if (listeningRef.current) {
+            try { rec.start(); } catch { /* ignore */ }
+          }
+        }, 180);
       }
     };
     speechRef.current = rec;
     try {
       rec.start();
     } catch { /* ignore */ }
-  }, [language]);
+  }, [language, onTranscriptChunk]);
 
   const startListening = async () => {
     try {
@@ -356,12 +422,10 @@ export default function LiveAudioAssistant({
       let rawStream;
 
       if (sourceMode === 'system') {
-        // Captura audio del sistema / Zoom vía WASAPI loopback en Electron
         rawStream = await navigator.mediaDevices.getDisplayMedia({
           video: true,
           audio: true,
         });
-        // Descarta la pista de video de inmediato para consumir 0% GPU/CPU
         rawStream.getVideoTracks().forEach((vt) => {
           vt.stop();
           rawStream.removeTrack(vt);
@@ -403,10 +467,10 @@ export default function LiveAudioAssistant({
       rafRef.current = requestAnimationFrame(tick);
 
       if (sttMode === 'whisper') {
-        setStatusText(sourceMode === 'system' ? 'Escuchando PC / Zoom (Whisper)' : 'Escuchando Mic (Whisper)');
+        setStatusText(sourceMode === 'system' ? 'Escuchando PC / Zoom (Whisper)' : 'Escuchando consola/mic (Whisper)');
         startWhisperLoop(rawStream);
       } else {
-        setStatusText(sourceMode === 'system' ? 'Audio PC / Zoom conectado' : 'Escuchando Micrófono');
+        setStatusText(sourceMode === 'system' ? 'Audio conectado (Web Speech)' : 'Escuchando Micrófono (Web Speech)');
         startWebSpeech();
       }
       setExpanded(true);
@@ -422,7 +486,7 @@ export default function LiveAudioAssistant({
     e.preventDefault();
     const val = manualInput.trim();
     if (!val) return;
-    setTranscript((prev) => `${prev} ${val}`.trim().slice(-1500));
+    setTranscript((prev) => `${prev} ${val}`.trim().slice(-1800));
     setManualInput('');
   };
 
@@ -439,15 +503,18 @@ export default function LiveAudioAssistant({
   };
 
   const handleProjectMessageQuote = (m) => {
-    const cleanSnippet = String(m.snippet || m.titulo || '').replace(/\[\[|\]\]/g, '').trim();
+    const fullText = String(m.texto_completo || m.snippet || m.titulo || '').replace(/\[\[|\]\]/g, '').trim();
     const title = `${m.codigo || ''} ${m.titulo || ''}${m.numero ? ` (Párr. ${m.numero})` : ''}`.trim();
-    if (onProjectQuote) onProjectQuote(cleanSnippet, title);
+    if (onProjectQuote) onProjectQuote(fullText, title);
   };
 
   const totalSuggestions = bibleSuggestions.length + messageSuggestions.length + songSuggestions.length;
+  const liveDisplayText = `${transcript} ${interimText}`.trim().slice(-280);
+  const usingCustomUsbOrSystemWithWebSpeech =
+    sttMode === 'webspeech' && (sourceMode === 'system' || Boolean(selectedDeviceId));
 
   return (
-    <div className="border-t border-white/[0.07] bg-[#090d14]/95 backdrop-blur-xl transition-all">
+    <div className="border-t border-white/[0.08] bg-[#090d14]/95 backdrop-blur-xl transition-all">
       {/* Barra discreta compacta */}
       <div className="px-5 py-2 flex items-center gap-3 text-xs">
         <button
@@ -457,13 +524,13 @@ export default function LiveAudioAssistant({
               ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 shadow-[0_0_16px_rgba(16,185,129,0.2)]'
               : 'bg-white/[0.04] border-white/[0.08] text-zinc-300 hover:bg-white/[0.08] hover:text-white'
           }`}
-          title="Conectar al audio del PC/Zoom o micrófono para sugerencias y modo automático"
+          title="Conectar al audio de la consola USB, PC/Zoom o micrófono para sugerencias y modo automático"
         >
           {listening ? <Radio size={14} className="animate-pulse text-emerald-400" /> : <MonitorSpeaker size={14} className="text-emerald-400" />}
-          <span>{listening ? 'Escuchando Culto' : 'Asistente Audio (Zoom/PC)'}</span>
+          <span>{listening ? 'Escuchando Culto' : 'Asistente Audio (Consola / Zoom)'}</span>
         </button>
 
-        {/* Selector de Modo: Copiloto (Sugerir) | Auto Biblia | Auto Culto */}
+        {/* Selector de Modo: Copiloto | Auto Biblia | Auto Culto */}
         <div
           className="inline-flex items-center rounded-lg bg-white/[0.04] border border-white/[0.08] p-0.5 shrink-0"
           title="Elige si el asistente solo sugiere, proyecta citas bíblicas automáticamente o también sigue estrofas"
@@ -480,9 +547,9 @@ export default function LiveAudioAssistant({
                 setAutoMode(modeId);
                 onNotify?.(
                   modeId === 'sugerir'
-                    ? 'Modo Copiloto: sugiere alabanzas y versículos para proyectar con 1 clic.'
+                    ? 'Modo Copiloto: sugiere alabanzas, versículos y folletos para proyectar con 1 clic.'
                     : modeId === 'auto-biblia'
-                    ? '⚡ Auto Biblia activo: proyectará citas bíblicas explícitas al escucharlas.'
+                    ? '⚡ Auto Biblia activo: proyectará citas bíblicas o lecturas exactas al escucharlas.'
                     : '⚡ Auto Culto activo: proyecta citas bíblicas y avanza estrofas de la alabanza activa.'
                 );
               }}
@@ -543,7 +610,7 @@ export default function LiveAudioAssistant({
         <button
           onClick={() => setShowConfig((v) => !v)}
           className={`p-1.5 rounded-lg border transition ${showConfig ? 'bg-white/10 border-white/20 text-white' : 'border-transparent text-zinc-400 hover:text-white hover:bg-white/5'}`}
-          title="Configurar fuente de audio (Zoom / Micrófono / Whisper)"
+          title="Configurar fuente de audio (Consola USB / Zoom / Whisper)"
         >
           <Settings2 size={14} />
         </button>
@@ -557,208 +624,271 @@ export default function LiveAudioAssistant({
         </button>
       </div>
 
-      {/* Panel de configuración de Audio / Zoom / STT */}
+      {/* Panel de configuración de Audio / Consola USB / Whisper */}
       {showConfig && (
-        <div className="px-5 py-3 border-t border-white/[0.06] bg-black/30 flex flex-wrap items-center gap-3 text-xs">
-          <label className="flex items-center gap-2 text-zinc-400">
-            <span>Fuente:</span>
-            <select
-              value={sourceMode}
-              onChange={(e) => setSourceMode(e.target.value)}
-              disabled={listening}
-              className="bg-zinc-900 border border-white/10 rounded-lg px-2 py-1 text-zinc-200"
-            >
-              <option value="system">Audio del PC / Zoom (Loopback)</option>
-              <option value="mic">Micrófono / Interfaz / Cable Virtual</option>
-            </select>
-          </label>
-
-          {sourceMode === 'mic' && (
+        <div className="px-5 py-3 border-t border-white/[0.06] bg-black/40 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-2 text-zinc-400">
-              <span>Dispositivo:</span>
+              <span>Fuente:</span>
               <select
-                value={selectedDeviceId}
-                onChange={(e) => setSelectedDeviceId(e.target.value)}
+                value={sourceMode}
+                onChange={(e) => setSourceMode(e.target.value)}
                 disabled={listening}
-                className="bg-zinc-900 border border-white/10 rounded-lg px-2 py-1 text-zinc-200 max-w-[200px]"
+                className="bg-zinc-900 border border-white/10 rounded-lg px-2 py-1 text-zinc-200"
               >
-                <option value="">Predeterminado</option>
-                {audioDevices.map((d, i) => (
-                  <option key={d.deviceId || i} value={d.deviceId}>
-                    {d.label || `Entrada de audio ${i + 1}`}
-                  </option>
-                ))}
+                <option value="mic">Micrófono / Consola USB (USB Audio CODEC)</option>
+                <option value="system">Audio del PC / Zoom (Loopback)</option>
               </select>
             </label>
+
+            {sourceMode === 'mic' && (
+              <label className="flex items-center gap-2 text-zinc-400">
+                <span>Dispositivo:</span>
+                <select
+                  value={selectedDeviceId}
+                  onChange={(e) => setSelectedDeviceId(e.target.value)}
+                  disabled={listening}
+                  className="bg-zinc-900 border border-white/10 rounded-lg px-2 py-1 text-zinc-200 max-w-[210px]"
+                >
+                  <option value="">Predeterminado del sistema</option>
+                  {audioDevices.map((d, i) => (
+                    <option key={d.deviceId || i} value={d.deviceId}>
+                      {d.label || `Entrada de audio ${i + 1}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <label className="flex items-center gap-2 text-zinc-400">
+              <span>Motor voz:</span>
+              <select
+                value={sttMode}
+                onChange={(e) => setSttMode(e.target.value)}
+                disabled={listening}
+                className="bg-zinc-900 border border-white/10 rounded-lg px-2 py-1 text-zinc-200"
+              >
+                <option value="webspeech">Web Speech (Online · Mic predeterminado)</option>
+                <option value="whisper">Whisper (Lee Consola USB y Zoom directo)</option>
+              </select>
+            </label>
+
+            <label className="flex items-center gap-2 text-zinc-400">
+              <span>Idioma:</span>
+              <select
+                value={language}
+                onChange={(e) => setLanguage(e.target.value)}
+                disabled={listening}
+                className="bg-zinc-900 border border-white/10 rounded-lg px-2 py-1 text-zinc-200"
+              >
+                <option value="es">Español</option>
+                <option value="en">English</option>
+              </select>
+            </label>
+          </div>
+
+          {usingCustomUsbOrSystemWithWebSpeech && (
+            <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-200">
+              <span className="flex items-center gap-1.5">
+                <AlertCircle size={14} className="text-amber-400 shrink-0" />
+                <strong>Nota:</strong> Web Speech siempre escucha el micrófono predeterminado de Windows e ignora tu consola USB o Zoom. Para leer directo tu consola USB o Zoom con alta precisión, usa <strong>Whisper</strong>.
+              </span>
+              <button
+                type="button"
+                disabled={listening}
+                onClick={() => { setSttMode('whisper'); applyWhisperPreset('groq'); }}
+                className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold transition disabled:opacity-40"
+              >
+                Cambiar a Whisper (USB / Zoom)
+              </button>
+            </div>
           )}
 
-          <label className="flex items-center gap-2 text-zinc-400">
-            <span>Motor voz:</span>
-            <select
-              value={sttMode}
-              onChange={(e) => setSttMode(e.target.value)}
-              disabled={listening}
-              className="bg-zinc-900 border border-white/10 rounded-lg px-2 py-1 text-zinc-200"
-            >
-              <option value="webspeech">Web Speech (Online rápido)</option>
-              <option value="whisper">Whisper (Local Offline o API Zoom)</option>
-            </select>
-          </label>
-
-          <label className="flex items-center gap-2 text-zinc-400">
-            <span>Idioma:</span>
-            <select
-              value={language}
-              onChange={(e) => setLanguage(e.target.value)}
-              disabled={listening}
-              className="bg-zinc-900 border border-white/10 rounded-lg px-2 py-1 text-zinc-200"
-            >
-              <option value="es">Español</option>
-              <option value="en">English</option>
-            </select>
-          </label>
-
           {sttMode === 'whisper' && (
-            <>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <select
+                value={whisperPreset}
+                onChange={(e) => applyWhisperPreset(e.target.value)}
+                className="bg-zinc-900 border border-emerald-500/30 rounded-lg px-2.5 py-1 text-emerald-200 font-semibold"
+              >
+                {Object.entries(WHISPER_PRESETS).map(([k, v]) => (
+                  <option key={k} value={k}>{v.label}</option>
+                ))}
+              </select>
               <input
                 type="text"
                 value={whisperEndpoint}
                 onChange={(e) => setWhisperEndpoint(e.target.value)}
-                placeholder="URL Whisper (ej. http://127.0.0.1:8080/inference o Groq/OpenAI)"
-                className="flex-1 min-w-[240px] bg-zinc-900 border border-white/10 rounded-lg px-2.5 py-1 text-zinc-200"
+                placeholder="URL Whisper..."
+                className="flex-1 min-w-[200px] bg-zinc-900 border border-white/10 rounded-lg px-2.5 py-1 text-zinc-200"
               />
               <input
                 type="password"
                 value={whisperApiKey}
                 onChange={(e) => setWhisperApiKey(e.target.value)}
-                placeholder="API Key (opcional para local)"
-                className="w-40 bg-zinc-900 border border-white/10 rounded-lg px-2.5 py-1 text-zinc-200"
+                placeholder="API Key (Groq gratis en console.groq.com)"
+                className="w-56 bg-zinc-900 border border-white/10 rounded-lg px-2.5 py-1 text-zinc-200"
               />
               <input
                 type="text"
                 value={whisperModel}
                 onChange={(e) => setWhisperModel(e.target.value)}
-                placeholder="Modelo (ej. whisper-1 / whisper-large-v3)"
-                className="w-36 bg-zinc-900 border border-white/10 rounded-lg px-2.5 py-1 text-zinc-200"
+                placeholder="Modelo"
+                className="w-40 bg-zinc-900 border border-white/10 rounded-lg px-2.5 py-1 text-zinc-200"
               />
-            </>
+            </div>
           )}
         </div>
       )}
 
-      {/* Drawer expandido de sugerencias discretas */}
+      {/* Drawer expandido: Cinta en vivo legible + 3 columnas de sugerencias */}
       {expanded && (
-        <div className="px-5 py-3 border-t border-white/[0.06] space-y-3 max-h-64 overflow-y-auto custom-scrollbar">
-          {/* Transcripción + entrada rápida */}
-          <div className="flex items-center gap-2">
-            <form onSubmit={handleManualSubmit} className="flex-1 flex items-center gap-2">
+        <div className="px-5 py-3 border-t border-white/[0.06] space-y-3 max-h-80 overflow-y-auto custom-scrollbar">
+          {/* Cinta de transcripción en vivo + entrada manual */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-center">
+            <div className="lg:col-span-7 flex items-center gap-2 bg-zinc-950/90 border border-white/[0.09] rounded-xl px-3.5 py-2 min-h-[38px]">
+              <span className={`w-2 h-2 rounded-full shrink-0 ${listening ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-600'}`} />
+              <p className="text-xs text-zinc-100 leading-snug line-clamp-2 flex-1">
+                {liveDisplayText ? `“${liveDisplayText}”` : <span className="text-zinc-500 italic">Esperando voz del pastor o alabanza...</span>}
+              </p>
+              {(transcript || interimText) && (
+                <button
+                  onClick={() => {
+                    setTranscript('');
+                    setInterimText('');
+                    setTopics([]);
+                    setBibleSuggestions([]);
+                    setMessageSuggestions([]);
+                    setSongSuggestions([]);
+                    lastQueryRef.current = '';
+                  }}
+                  className="p-1 rounded-lg bg-white/[0.04] hover:bg-red-500/20 text-zinc-400 hover:text-red-300 transition shrink-0"
+                  title="Limpiar texto escuchado"
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </div>
+
+            <form onSubmit={handleManualSubmit} className="lg:col-span-5 flex items-center gap-2">
               <input
                 type="text"
                 value={manualInput}
                 onChange={(e) => setManualInput(e.target.value)}
-                placeholder="Escribe o dicta frase del pastor (ej: 'Juan 3 16' o 'la fe perfecta') para sugerencias instantáneas..."
-                className="flex-1 h-8 bg-white/[0.04] border border-white/[0.08] rounded-lg px-3 text-xs text-zinc-200 placeholder-zinc-500 focus:border-emerald-500/60"
+                placeholder="Escribe frase o cita (ej. 'Isaías 52 7' o 'Cuán hermosos son')..."
+                className="flex-1 h-9 bg-white/[0.04] border border-white/[0.08] rounded-xl px-3 text-xs text-zinc-100 placeholder-zinc-500 focus:border-emerald-500/60 outline-none"
               />
               <button
                 type="submit"
-                className="inline-flex items-center gap-1 px-3 h-8 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-white text-xs font-semibold transition"
+                className="inline-flex items-center gap-1 px-3 h-9 rounded-xl bg-emerald-600/85 hover:bg-emerald-500 text-white text-xs font-bold transition shrink-0"
               >
                 <Send size={12} /> Analizar
               </button>
             </form>
-            {transcript && (
-              <button
-                onClick={() => { setTranscript(''); setTopics([]); setBibleSuggestions([]); setMessageSuggestions([]); lastQueryRef.current = ''; }}
-                className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-red-500/20 text-zinc-400 hover:text-red-300 transition"
-                title="Limpiar contexto del sermón"
-              >
-                <Trash2 size={13} />
-              </button>
-            )}
           </div>
 
-          {transcript && (
-            <p className="text-[11px] text-zinc-400 bg-white/[0.02] border border-white/[0.05] rounded-lg px-3 py-1.5 line-clamp-2 italic">
-              “{transcript.slice(-260)}”
-            </p>
-          )}
-
-          {/* Alabanzas detectadas en vivo (cambio de última hora) */}
-          {songSuggestions.length > 0 && (
-            <div className="p-2.5 rounded-xl bg-amber-500/[0.08] border border-amber-500/30 space-y-1.5">
-              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-amber-300">
-                <Music size={12} /> Alabanza detectada en vivo (¿cambió el canto?)
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {songSuggestions.map((item, idx) => (
-                  <div
-                    key={`${item.song.titulo}-${idx}`}
-                    className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-zinc-950/70 border border-amber-500/25 text-xs"
-                  >
-                    <span className="font-bold text-amber-100 truncate max-w-[200px]">{item.song.titulo}</span>
-                    <span className="text-[10px] font-mono text-amber-300/80">{item.confidence}%</span>
-                    {onSelectSong && (
-                      <button
-                        type="button"
-                        onClick={() => onSelectSong(item.song, false)}
-                        className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[10px] font-semibold transition"
-                      >
-                        Abrir
-                      </button>
-                    )}
-                    {onSelectSong && (
-                      <button
-                        type="button"
-                        onClick={() => onSelectSong(item.song, true)}
-                        className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold transition"
-                      >
-                        Proyectar
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Columnas de sugerencias discretas: Versículos | Citas de Mensajes */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            {/* Versículos sugeridos */}
+          {/* 3 Columnas claras y legibles: Alabanzas | Biblia | Folletos */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+            {/* Columna 1: Alabanzas detectadas */}
             <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-emerald-400/90">
-                <BookOpen size={12} /> Versículos sugeridos {modoBilingue ? '(ES + EN)' : ''}
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                <Music size={13} /> Alabanza Detectada
+              </div>
+              {songSuggestions.length === 0 ? (
+                <p className="text-xs text-zinc-500 py-2">
+                  Cuando canten una alabanza aparecerá aquí para abrir o proyectar.
+                </p>
+              ) : (
+                songSuggestions.map((item, idx) => (
+                  <div
+                    key={`${item.song.titulo || item.song.ti}-${idx}`}
+                    className="p-2.5 rounded-xl bg-amber-500/[0.08] border border-amber-500/30 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-amber-100 truncate">
+                        {item.song.titulo || item.song.ti}
+                      </span>
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 shrink-0">
+                        {item.confidence}%
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {onSelectSong && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectSong(item.song, false)}
+                          className="flex-1 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition"
+                        >
+                          <ExternalLink size={11} /> Abrir
+                        </button>
+                      )}
+                      {onSelectSong && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectSong(item.song, true)}
+                          className="flex-1 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition"
+                        >
+                          <Play size={11} /> Proyectar
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Columna 2: Versículos sugeridos */}
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                <BookOpen size={13} /> Biblia {modoBilingue ? '(ES + EN)' : ''}
               </div>
               {bibleSuggestions.length === 0 ? (
-                <p className="text-[11px] text-zinc-500 py-2">
-                  Esperando referencias bíblicas o tema del sermón...
+                <p className="text-xs text-zinc-500 py-2">
+                  Esperando cita o lectura bíblica del pastor...
                 </p>
               ) : (
                 bibleSuggestions.map((v) => (
                   <div
                     key={v.ref}
-                    className="group flex items-start gap-2 p-2 rounded-xl bg-white/[0.03] border border-white/[0.06] hover:border-emerald-500/40 transition"
+                    className="p-2.5 rounded-xl bg-white/[0.035] border border-white/[0.08] hover:border-emerald-500/40 transition space-y-1.5"
                   >
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-semibold text-zinc-100">{v.ref}</span>
-                        <span className={`text-[9px] uppercase px-1.5 py-0.5 rounded font-bold ${v.confidence === 'exacta' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-teal-500/15 text-teal-300'}`}>
-                          {v.confidence}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-zinc-400 line-clamp-2 mt-0.5">{v.text}</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white">{v.ref}</span>
+                      <span
+                        className={`text-[9px] uppercase px-1.5 py-0.5 rounded font-bold ${
+                          v.confidence === 'exacta'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : v.confidence === 'lectura'
+                            ? 'bg-amber-500/20 text-amber-200'
+                            : 'bg-teal-500/15 text-teal-300'
+                        }`}
+                      >
+                        {v.confidence === 'lectura' ? 'Lectura en vivo' : v.confidence}
+                      </span>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
+                    <p className="text-xs text-zinc-300 line-clamp-2 leading-snug">{v.text}</p>
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      {onOpenBibleVerse && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenBibleVerse(v.book, v.chapter, v.verse)}
+                          className="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                        >
+                          <ExternalLink size={10} /> Abrir
+                        </button>
+                      )}
                       <button
+                        type="button"
                         onClick={() => handleProjectSuggestedVerse(v)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-white text-[10px] font-bold transition"
-                        title="Proyectar versículo ahora"
+                        className="flex-1 py-1 rounded-lg bg-emerald-600/85 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition"
                       >
                         <Play size={10} /> Proyectar
                       </button>
                       {onAddToSetlist && (
                         <button
+                          type="button"
                           onClick={() => onAddToSetlist({ tipo: 'biblia', titulo: v.ref, subtitulo: v.text.slice(0, 60), data: { libro: v.book, capitulo: v.chapter, versiculo: v.verse, texto: v.text } })}
-                          className="p-1 rounded-lg bg-white/[0.06] hover:bg-white/15 text-zinc-300 transition"
+                          className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/15 text-zinc-300 transition"
                           title="Agregar a lista de culto"
                         >
                           <ListPlus size={12} />
@@ -770,39 +900,48 @@ export default function LiveAudioAssistant({
               )}
             </div>
 
-            {/* Citas de los Mensajes sugeridas */}
+            {/* Columna 3: Citas de los Folletos / Mensajes */}
             <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-teal-400/90">
-                <FileText size={12} /> Citas de Mensajes relacionadas
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-teal-300">
+                <FileText size={13} /> Folletos del Tema
               </div>
               {messageSuggestions.length === 0 ? (
-                <p className="text-[11px] text-zinc-500 py-2">
-                  Las citas relacionadas de mensajes.db aparecerán aquí discretamente.
+                <p className="text-xs text-zinc-500 py-2">
+                  Las citas más relevantes del tema predicado aparecerán aquí.
                 </p>
               ) : (
                 messageSuggestions.map((m, i) => (
                   <div
                     key={`${m.mensaje_id || m.id}-${m.numero || i}`}
-                    className="flex items-start gap-2 p-2 rounded-xl bg-white/[0.03] border border-white/[0.06] hover:border-teal-500/40 transition"
+                    className="p-2.5 rounded-xl bg-white/[0.035] border border-white/[0.08] hover:border-teal-500/40 transition space-y-1.5"
                   >
-                    <div className="flex-1 min-w-0">
-                      <div className="text-xs font-semibold text-zinc-100 truncate">
-                        {m.codigo ? `${m.codigo} · ` : ''}{m.titulo}
-                        {m.numero ? ` (Párr. ${m.numero})` : ''}
-                      </div>
-                      {m.snippet && (
-                        <p className="text-[11px] text-zinc-400 line-clamp-2 mt-0.5">
-                          {String(m.snippet).replace(/\[\[|\]\]/g, '')}
-                        </p>
-                      )}
+                    <div className="text-xs font-bold text-white truncate">
+                      {m.codigo ? `${m.codigo} · ` : ''}{m.titulo}
+                      {m.numero ? ` (Párr. ${m.numero})` : ''}
                     </div>
-                    <button
-                      onClick={() => handleProjectMessageQuote(m)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-teal-600/80 hover:bg-teal-500 text-white text-[10px] font-bold transition shrink-0"
-                      title="Proyectar cita ahora"
-                    >
-                      <Play size={10} /> Proyectar
-                    </button>
+                    {(m.snippet || m.texto_completo) && (
+                      <p className="text-xs text-zinc-300 line-clamp-2 leading-snug">
+                        {String(m.snippet || m.texto_completo).replace(/\[\[|\]\]/g, '')}
+                      </p>
+                    )}
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      {onOpenMessage && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenMessage(m)}
+                          className="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                        >
+                          <ExternalLink size={10} /> Abrir
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleProjectMessageQuote(m)}
+                        className="flex-1 py-1 rounded-lg bg-teal-600/85 hover:bg-teal-500 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition"
+                      >
+                        <Play size={10} /> Proyectar
+                      </button>
+                    </div>
                   </div>
                 ))
               )}

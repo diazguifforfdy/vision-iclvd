@@ -91,59 +91,116 @@ export function extraerLetraCancion(s) {
   return String(s.letra || s.le || s.texto || '');
 }
 
-// Extrae las estrofas de una canción (array de textos limpios)
-export function extraerEstrofasDeCancion(s) {
-  if (!s || typeof s !== 'object') return [];
-  const deArray = Array.isArray(s.estrofas)
-    ? s.estrofas
-        .map((e) => {
-          if (e == null) return '';
-          if (typeof e === 'string') return e.trim();
-          return String(e.texto || e.letra || e.titulo || '').trim();
-        })
-        .filter(Boolean)
-    : [];
-  if (deArray.length > 0) return deArray;
-  const directLyrics = s.letra ?? s.le ?? s.Letra ?? s.texto ?? s.lyrics ?? s.letraOriginal;
-  const letra = typeof directLyrics === 'string' ? directLyrics.trim() : '';
-  return letra.split(/\n\s*\n/).map((st) => st.trim()).filter(Boolean);
+const SECTION_HEADER_RE =
+  /^\[?(INTRO(?:DUCCI[OÓ]N)?|VERSO(?:\s+\d+)?|ESTROFA(?:\s+\d+)?|V\d+|CORO(?:\s+\d+)?|PRE-?CORO|PUENTE(?:\s+\d+)?|BRIDGE|FINAL|OUTRO|SOLO|INSTRUMENTAL)\]?:?\s*$/i;
+
+function formatSectionLabel(rawLabel, fallbackIndex) {
+  const up = String(rawLabel || '').trim().toUpperCase();
+  if (!up) return `Estrofa ${fallbackIndex}`;
+  if (up === 'ESTROFA') return `Estrofa ${fallbackIndex}`;
+  if (up === 'VERSO') return `Estrofa ${fallbackIndex}`;
+  if (/^V(\d+)$/.test(up)) return `Estrofa ${up.slice(1)}`;
+  if (/^ESTROFA\s+(\d+)$/.test(up)) return `Estrofa ${up.replace(/\D+/g, '')}`;
+  if (/^VERSO\s+(\d+)$/.test(up)) return `Estrofa ${up.replace(/\D+/g, '')}`;
+  if (up.startsWith('PRE-CORO') || up.startsWith('PRECORO')) return 'Pre-Coro';
+  if (up.startsWith('CORO')) return up.replace(/^CORO/, 'Coro');
+  if (up.startsWith('PUENTE') || up === 'BRIDGE') return 'Puente';
+  if (up.startsWith('INTRO')) return 'Intro';
+  if (up === 'FINAL' || up === 'OUTRO') return 'Final';
+  return up.charAt(0) + up.slice(1).toLowerCase();
 }
 
-// Extrae estrofas con su etiqueta de sección ({ tipo, texto }) para Stage Display y navegación V1/C/V2/B
+function splitSectionHeaderFromBlock(blockText, fallbackIndex) {
+  const lines = String(blockText || '').trim().split('\n');
+  if (lines.length === 0) return { tipo: `Estrofa ${fallbackIndex}`, texto: '' };
+  const first = lines[0].trim();
+  const match = first.match(SECTION_HEADER_RE);
+  if (match && lines.length > 1) {
+    return {
+      tipo: formatSectionLabel(match[1], fallbackIndex),
+      texto: lines.slice(1).join('\n').trim(),
+    };
+  }
+  return {
+    tipo: `Estrofa ${fallbackIndex}`,
+    texto: lines.join('\n').trim(),
+  };
+}
+
+/**
+ * Convierte texto de letra (con o sin encabezados ESTROFA:, CORO:, PUENTE:)
+ * en un arreglo limpio de [{ tipo, texto }] donde el encabezado nunca queda mezclado en la letra.
+ */
+export function parseLyricsToStanzas(rawLyrics = '') {
+  const blocks = String(rawLyrics || '')
+    .replace(/\r\n?/g, '\n')
+    .trim()
+    .split(/\n\s*\n/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+
+  let verseCounter = 0;
+  const out = [];
+  for (const block of blocks) {
+    const lines = block.split('\n');
+    const first = lines[0]?.trim() || '';
+    const match = first.match(SECTION_HEADER_RE);
+    if (match) {
+      if (lines.length <= 1) continue; // Ignora encabezado huérfano sin texto
+      const rawTag = match[1].toUpperCase();
+      const isGenericVerse = rawTag === 'ESTROFA' || rawTag === 'VERSO';
+      if (isGenericVerse) verseCounter += 1;
+      const tipo = formatSectionLabel(rawTag, isGenericVerse ? verseCounter : out.length + 1);
+      const texto = lines.slice(1).join('\n').trim();
+      if (texto) out.push({ tipo, texto });
+    } else {
+      verseCounter += 1;
+      out.push({ tipo: `Estrofa ${verseCounter}`, texto: block });
+    }
+  }
+  return out;
+}
+
+// Extrae las estrofas de una canción (array de textos limpios, sin encabezados ESTROFA:/CORO:)
+export function extraerEstrofasDeCancion(s) {
+  return extraerEstrofasDetalladas(s).map((st) => st.texto);
+}
+
+// Extrae estrofas con su etiqueta de sección ({ tipo, texto }) para Cabina, Proyector y Atril
 export function extraerEstrofasDetalladas(s) {
   if (!s || typeof s !== 'object') return [];
   if (Array.isArray(s.estrofas) && s.estrofas.length > 0) {
     const out = [];
+    let verseCounter = 0;
     s.estrofas.forEach((e, idx) => {
       if (e == null) return;
-      if (typeof e === 'string') {
-        const t = e.trim();
-        if (t) out.push({ tipo: `ESTROFA ${idx + 1}`, texto: t });
-      } else {
-        const t = String(e.texto || e.letra || e.titulo || '').trim();
-        if (t) out.push({ tipo: String(e.tipo || `ESTROFA ${idx + 1}`).trim(), texto: t });
+      const rawText = typeof e === 'string' ? e.trim() : String(e.texto || e.letra || e.titulo || '').trim();
+      if (!rawText) return;
+      const explicitTipo = typeof e === 'object' ? String(e.tipo || '').trim() : '';
+      const split = splitSectionHeaderFromBlock(rawText, idx + 1);
+      if (!split.texto) return;
+
+      // Si el texto traía un encabezado incrustado (ej. "CORO:\n..."), priorízalo y límpialo
+      const hasEmbeddedHeader = split.texto !== rawText;
+      let finalTipo = hasEmbeddedHeader
+        ? split.tipo
+        : explicitTipo
+        ? formatSectionLabel(explicitTipo, idx + 1)
+        : split.tipo;
+
+      if (/^Estrofa\s+\d+$/i.test(finalTipo)) {
+        verseCounter += 1;
+        if (hasEmbeddedHeader && explicitTipo.toUpperCase() === 'ESTROFA') {
+          finalTipo = `Estrofa ${verseCounter}`;
+        }
       }
+      out.push({ tipo: finalTipo, texto: split.texto });
     });
     if (out.length > 0) return out;
   }
   const directLyrics = s.letra ?? s.le ?? s.Letra ?? s.texto ?? s.lyrics ?? s.letraOriginal;
   const letra = typeof directLyrics === 'string' ? directLyrics.trim() : '';
-  return letra
-    .split(/\n\s*\n/)
-    .map((block, idx) => {
-      const lines = block.trim().split('\n');
-      const first = lines[0]?.trim() || '';
-      // Detecta encabezados explícitos como "CORO:", "PUENTE:", "V1:", "[CORO]"
-      const headerMatch = first.match(/^\[?(INTRO|VERSO\s*\d*|ESTROFA\s*\d*|V\d+|CORO|PRE-?CORO|PUENTE|BRIDGE|FINAL|OUTRO)\]?:?$/i);
-      if (headerMatch && lines.length > 1) {
-        return {
-          tipo: headerMatch[1].toUpperCase(),
-          texto: lines.slice(1).join('\n').trim(),
-        };
-      }
-      return { tipo: `ESTROFA ${idx + 1}`, texto: block.trim() };
-    })
-    .filter((st) => st.texto);
+  return parseLyricsToStanzas(letra);
 }
 
 // Etiqueta y color del badge de tipo en la Lista de Culto / Plan de Servicio

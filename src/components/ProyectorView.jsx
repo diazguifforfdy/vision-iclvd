@@ -437,6 +437,20 @@ export default function ProyectorView() {
           />
 
           <div ref={animRef}>
+            {etiquetaSeccion && (
+              <div className="mb-[1.2%]">
+                <span
+                  className="inline-block px-3.5 py-1 rounded-full bg-white/[0.08] border border-white/[0.14] text-emerald-200/85 font-semibold tracking-[0.24em] uppercase backdrop-blur-sm"
+                  style={{
+                    fontSize: `${Math.max(11, Math.round(fontSizePx * 0.22))}px`,
+                    textShadow: `0 1px 8px ${shadowPrimary}`,
+                  }}
+                >
+                  {etiquetaSeccion}
+                </span>
+              </div>
+            )}
+
             {combinedTitle && (
               <h2
                 className={`font-semibold opacity-70 mb-[2%] tracking-[0.22em] break-words ${

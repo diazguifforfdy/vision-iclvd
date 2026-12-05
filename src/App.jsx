@@ -65,7 +65,7 @@ import {
   Layers, Eye, EyeOff, Moon, Zap, Volume2, Palette, BookOpen, Heart, 
   RotateCcw, Pencil, Trash2, Plus, X, ChevronRight, ListMusic, FileText, Sliders,
   ListPlus, ChevronUp, ChevronDown, Megaphone, ExternalLink, QrCode, Monitor, FolderOpen,
-  Languages, Upload, Sparkles, Calendar, Wifi, Star, Film, Globe, Pin, HelpCircle, Ban, Youtube
+  Languages, Upload, Sparkles, Calendar, Wifi, Star, Film, Globe, Pin, HelpCircle, Ban, Youtube, Scissors, Square
 } from 'lucide-react';
 import { buildSongsIndex } from './search';
 import { buildBibleIndex, suggestBible } from './searchBible';
@@ -75,6 +75,11 @@ import MensajesView from './modules/mensajes/MensajesView';
 import ProyectorView, { PROJECTOR_BROADCAST_CHANNEL } from './components/ProyectorView';
 import AmbientBackground, { AMBIENT_PRESETS } from './components/AmbientBackground';
 import LiveAudioAssistant from './modules/asistente/LiveAudioAssistant';
+import {
+  ServiceRecorderProvider,
+  useServiceRecorder,
+  formatRecDuration,
+} from './modules/asistente/ServiceRecorderContext';
 import ConsolaAlertas from './components/operator/ConsolaAlertas';
 import PanelServicio from './components/operator/PanelServicio';
 import SettingsDrawer from './components/operator/SettingsDrawer';
@@ -101,6 +106,7 @@ import {
   extraerLetraCancion,
   extraerEstrofasDeCancion,
   extraerEstrofasDetalladas,
+  parseLyricsToStanzas,
   songSignature,
   generoDeCancion,
   deduplicarCanciones,
@@ -1097,19 +1103,11 @@ function Operador() {
   // ═══════════════════════════════════════════════════════════════════════
   const selectedSongStanzas = useMemo(() => {
     const active = cancionSeleccionada;
-    const stanzasFromArray = Array.isArray(active?.estrofas)
-      ? active.estrofas
-          .map(item => typeof item === 'string' ? item.trim() : (typeof item.texto === 'string' ? item.texto.trim() : ''))
-          .filter(Boolean)
-      : [];
-
-    if (stanzasFromArray.length > 0) return stanzasFromArray;
-
-    // Fallback: dividir por doble salto de línea
-    return (selectedSongLyrics || '')
-      .split(/\n\s*\n/)
-      .map(stanza => stanza.trim())
-      .filter(Boolean);
+    if (active) {
+      const cleaned = extraerEstrofasDeCancion(active);
+      if (cleaned.length > 0) return cleaned;
+    }
+    return parseLyricsToStanzas(selectedSongLyrics || '').map((s) => s.texto);
   }, [selectedSongLyrics, cancionSeleccionada]);
 
   const currentChapterVerses = useMemo(() => {
@@ -1682,14 +1680,9 @@ function Operador() {
     const titulo = songTitle.trim();
     const lyrics = songLyrics.trim();
     if (!titulo || !lyrics) return;
-    
-    const estrofas = lyrics
-      .split(/\n\s*\n/)
-      .filter(Boolean)
-      .map((texto, i) => ({
-        tipo: `ESTROFA ${i + 1}`,
-        texto: texto.trim()
-      }));
+
+    const estrofas = parseLyricsToStanzas(lyrics);
+    if (estrofas.length === 0) return;
     
     const target = editingSongIndex !== null ? editingSongBook : (formDestination || (selectedSongbook !== 'Todas' ? selectedSongbook : 'Local'));
     
@@ -1915,6 +1908,7 @@ function Operador() {
   };
 
   return (
+    <ServiceRecorderProvider onNotify={mostrarAviso}>
     <div className="w-screen h-screen overflow-hidden flex bg-[#070a0f] text-zinc-100 font-sans select-none relative border border-white/[0.06]">
       
       {/* ============ SIDEBAR DE NAVEGACIÓN (Minimalista Obsidian + Esmeralda) ============ */}
@@ -2088,6 +2082,7 @@ function Operador() {
           )}
 
           <div className="flex items-center gap-2 ml-auto shrink-0">
+            <RecordingHeaderPill onOpenRecorder={() => setActiveTab('alertas')} />
             {displays.length > 1 && (
               <select
                 value={selectedDisplayId}
@@ -3068,6 +3063,8 @@ function Operador() {
                       const stanzaHasChords = activeTab === 'canciones' && hasChords(item);
                       const displayLine = activeTab === 'canciones' ? stripChords(item) : item;
                       const sectionMeta = activeTab === 'canciones' ? selectedSongDetailedStanzas[index]?.tipo : null;
+                      const isChorus = sectionMeta && /coro/i.test(sectionMeta);
+                      const isBridge = sectionMeta && /(puente|pre-?coro|intro|final)/i.test(sectionMeta);
                       return (
                         <button
                           key={index}
@@ -3090,21 +3087,31 @@ function Operador() {
                           <div className={`flex items-start gap-4 ${isOnAir ? 'pr-20' : ''}`}>
                             <span className="min-w-[28px] text-xs font-bold text-emerald-400/70">{index + 1}</span>
                             <div className="min-w-0 flex-1">
-                              <p className="text-sm leading-relaxed text-zinc-100 whitespace-pre-wrap">{displayLine}</p>
-                              {activeTab === 'biblias' && modoBilingue && (
-                                <p className="text-xs leading-relaxed text-teal-200/70 italic mt-2 pt-2 border-t border-white/[0.06] whitespace-pre-wrap">
-                                  {englishVerseText || (loadingEnglishChapter ? 'Cargando traducción en inglés…' : 'Traducción en inglés no disponible offline (importa JSON o conecta internet).')}
-                                </p>
-                              )}
                               {activeTab === 'canciones' && (
-                                <div className="flex items-center gap-2 mt-2.5">
-                                  <span className="text-[10px] uppercase tracking-[0.28em] text-zinc-500">{sectionMeta || `Estrofa ${index + 1}`}</span>
+                                <div className="flex items-center gap-2 mb-1.5">
+                                  <span
+                                    className={`text-[10px] font-bold uppercase tracking-[0.2em] px-2 py-0.5 rounded-full border ${
+                                      isChorus
+                                        ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                                        : isBridge
+                                        ? 'bg-sky-500/15 border-sky-500/35 text-sky-300'
+                                        : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300/90'
+                                    }`}
+                                  >
+                                    {sectionMeta || `Estrofa ${index + 1}`}
+                                  </span>
                                   {stanzaHasChords && (
                                     <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
                                       Acordes Atril
                                     </span>
                                   )}
                                 </div>
+                              )}
+                              <p className="text-sm leading-relaxed text-zinc-100 whitespace-pre-wrap">{displayLine}</p>
+                              {activeTab === 'biblias' && modoBilingue && (
+                                <p className="text-xs leading-relaxed text-teal-200/70 italic mt-2 pt-2 border-t border-white/[0.06] whitespace-pre-wrap">
+                                  {englishVerseText || (loadingEnglishChapter ? 'Cargando traducción en inglés…' : 'Traducción en inglés no disponible offline (importa JSON o conecta internet).')}
+                                </p>
                               )}
                             </div>
                           </div>
@@ -3126,7 +3133,7 @@ function Operador() {
           </section>
 
           {/* COLUMNA 3: CONTROL Y PROYECCIÓN */}
-          <aside className="w-88 min-w-[320px] max-w-[360px] flex-shrink-0 flex flex-col border-l border-white/[0.06] bg-[#0b0f17] p-4 gap-4 overflow-y-auto custom-scrollbar">
+          <aside className="w-88 min-w-[320px] max-w-[360px] flex-shrink-0 flex flex-col border-l border-white/[0.06] bg-[#0b0f17] p-4 gap-3 overflow-hidden">
             <PanelServicio
               onActivarItem={activarItemListaCulto}
               proyectorAbierto={proyectorAbierto}
@@ -3156,8 +3163,18 @@ function Operador() {
             etiquetaSeccion: enText ? 'ES · EN' : 'BIBLIA',
           });
         }}
+        onOpenBibleVerse={(book, chapter, verse) => {
+          setActiveTab('biblias');
+          if (book) setSelectedBook(book);
+          if (chapter) setSelectedChapter(Number(chapter));
+          if (verse) setSelectedVerse(Number(verse));
+        }}
         onProjectQuote={(quoteText, quoteTitle) => {
           enviarTexto(quoteText, quoteTitle, { etiquetaSeccion: 'MENSAJE' });
+        }}
+        onOpenMessage={(m) => {
+          setActiveTab('mensajes');
+          if (m?.titulo) mostrarAviso(`Abriendo Mensajes — busca «${m.codigo || m.titulo}»`);
         }}
         onSelectSong={(song, projectFirst = false) => {
           if (!song) return;
@@ -3325,6 +3342,50 @@ function Operador() {
           {aviso}
         </div>
       )}
+    </div>
+    </ServiceRecorderProvider>
+  );
+}
+
+function RecordingHeaderPill({ onOpenRecorder }) {
+  const recorder = useServiceRecorder();
+  if (!recorder || !recorder.recording) return null;
+  const { elapsedSec, currentPartName, splitToNextPart, stopRecording } = recorder;
+  const nextPart =
+    currentPartName === 'Alabanzas'
+      ? 'Predicación'
+      : currentPartName === 'Predicación'
+      ? 'Oración y Cierre'
+      : 'Alabanzas';
+
+  return (
+    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-950/75 border border-red-500/45 text-red-100 text-[11px] font-semibold shrink-0 shadow-[0_0_14px_rgba(239,68,68,0.2)]">
+      <button
+        type="button"
+        onClick={onOpenRecorder}
+        className="inline-flex items-center gap-1.5 hover:text-white transition"
+        title="Grabación continua activa — clic para abrir consola de grabación"
+      >
+        <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+        <span className="font-mono font-bold tabular-nums">{formatRecDuration(elapsedSec)}</span>
+        <span className="hidden xl:inline text-red-200/90 max-w-[95px] truncate">· {currentPartName}</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => splitToNextPart(nextPart)}
+        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-500/40 text-amber-200 text-[10px] font-bold transition"
+        title={`Cortar parte actual y pasar a «${nextPart}» sin detener el Culto Completo`}
+      >
+        <Scissors size={10} /> {nextPart.split(' ')[0]}
+      </button>
+      <button
+        type="button"
+        onClick={stopRecording}
+        className="p-1 rounded bg-red-600/80 hover:bg-red-500 text-white transition"
+        title="Detener grabación"
+      >
+        <Square size={10} />
+      </button>
     </div>
   );
 }

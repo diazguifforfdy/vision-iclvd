@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Calendar, Clock, Plus, Trash2, ChevronUp, ChevronDown, Play, Pause, RotateCcw,
-  Music, Users, Wifi, FileText,
+  Music, Users, Wifi, FileText, GripVertical,
 } from 'lucide-react';
 import { useStore } from '../../store';
 import { tipoLabelLista, tipoBadgeClassLista, extraerEstrofasDetalladas } from '../../utils/songUtils';
@@ -32,7 +32,7 @@ export default function PlanServicioView({
   const {
     listaCulto, planServicio, setPlanServicio,
     agregarAListaCulto, actualizarItemListaCulto, quitarDeListaCulto, moverItemListaCulto,
-    stageTimer, setStageTimer, textoConAcordes, texto, titulo, tonoActual, enviarTexto,
+    reordenarListaCulto, stageTimer, setStageTimer, textoConAcordes, texto, titulo, tonoActual, enviarTexto,
   } = useStore();
 
   const [nuevoSegmento, setNuevoSegmento] = useState('');
@@ -41,6 +41,8 @@ export default function PlanServicioView({
   const [transpose, setTranspose] = useState(0);
   const [notation, setNotation] = useState('en');
   const [displayRemaining, setDisplayRemaining] = useState(stageTimer.remainingSec);
+  const [dragIndex, setDragIndex] = useState(null);
+  const [dropIndex, setDropIndex] = useState(null);
 
   // Actualiza visualización del temporizador cada segundo cuando corre
   useEffect(() => {
@@ -236,7 +238,38 @@ export default function PlanServicioView({
             </div>
           ) : (
             cronograma.items.map((item, i) => (
-              <div key={item.id} className="bg-zinc-900/70 border border-white/[0.08] hover:border-amber-500/35 rounded-2xl p-3.5 flex items-center gap-3 transition">
+              <div
+                key={item.id}
+                draggable
+                onDragStart={(e) => {
+                  setDragIndex(i);
+                  setDropIndex(i);
+                  e.dataTransfer.effectAllowed = 'move';
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (dropIndex !== i) setDropIndex(i);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragIndex !== null && dragIndex !== i) {
+                    reordenarListaCulto(dragIndex, i);
+                  }
+                  setDragIndex(null);
+                  setDropIndex(null);
+                }}
+                onDragEnd={() => { setDragIndex(null); setDropIndex(null); }}
+                className={`border rounded-2xl p-3.5 flex items-center gap-3 transition ${
+                  dragIndex === i
+                    ? 'opacity-45 border-dashed border-emerald-400 bg-emerald-950/20'
+                    : dropIndex === i && dragIndex !== null && dragIndex !== i
+                    ? 'border-t-2 border-t-emerald-400 bg-emerald-950/25 border-emerald-500/40'
+                    : 'bg-zinc-900/70 border-white/[0.08] hover:border-amber-500/35'
+                }`}
+              >
+                <span className="cursor-grab active:cursor-grabbing text-zinc-600 hover:text-zinc-300 shrink-0" title="Arrastrar para reordenar">
+                  <GripVertical size={16} />
+                </span>
                 <div className="w-14 shrink-0 text-center py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-300 font-mono text-xs font-bold">
                   {item._inicio}
                 </div>

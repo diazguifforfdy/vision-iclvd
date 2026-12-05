@@ -101,19 +101,19 @@ function handle(op, payload) {
       [t, t]
     );
 
-    // 2) Coincidencias por CONTENIDO (FTS5): saltan al párrafo exacto
+    // 2) Coincidencias por CONTENIDO (FTS5): ordenadas por relevancia real (bm25) + texto completo
     const ftsQuery = sanitizarConsultaFTS5(t);
     let parrafos = [];
     if (ftsQuery) {
       try {
         if (ftsIsExternalContent) {
           parrafos = db.selectObjects(
-            "SELECT m.titulo, m.fecha, m.codigo, p.mensaje_id, p.numero, snippet(parrafos_fts, 0, '[[', ']]', '...', 20) AS snippet, m.fuente AS fuente, 'parrafo' AS tipo FROM parrafos_fts JOIN parrafos AS p ON p.id = parrafos_fts.rowid JOIN mensajes AS m ON m.id = p.mensaje_id WHERE parrafos_fts MATCH ? LIMIT 25",
+            "SELECT m.titulo, m.fecha, m.codigo, p.mensaje_id, p.numero, p.texto AS texto_completo, snippet(parrafos_fts, 0, '[[', ']]', '...', 22) AS snippet, m.fuente AS fuente, 'parrafo' AS tipo FROM parrafos_fts JOIN parrafos AS p ON p.id = parrafos_fts.rowid JOIN mensajes AS m ON m.id = p.mensaje_id WHERE parrafos_fts MATCH ? ORDER BY bm25(parrafos_fts) LIMIT 25",
             ftsQuery
           );
         } else {
           parrafos = db.selectObjects(
-            "SELECT pf.titulo, pf.fecha, pf.codigo, pf.mensaje_id, pf.numero, snippet(parrafos_fts, 0, '[[', ']]', '...', 20) AS snippet, m.fuente AS fuente, 'parrafo' AS tipo FROM parrafos_fts AS pf LEFT JOIN mensajes AS m ON m.id = pf.mensaje_id WHERE parrafos_fts MATCH ? LIMIT 25",
+            "SELECT pf.titulo, pf.fecha, pf.codigo, pf.mensaje_id, pf.numero, COALESCE(p.texto, '') AS texto_completo, snippet(parrafos_fts, 0, '[[', ']]', '...', 22) AS snippet, m.fuente AS fuente, 'parrafo' AS tipo FROM parrafos_fts AS pf LEFT JOIN parrafos AS p ON p.mensaje_id = pf.mensaje_id AND p.numero = pf.numero LEFT JOIN mensajes AS m ON m.id = pf.mensaje_id WHERE parrafos_fts MATCH ? ORDER BY bm25(parrafos_fts) LIMIT 25",
             ftsQuery
           );
         }

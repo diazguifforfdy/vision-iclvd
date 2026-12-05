@@ -1,28 +1,25 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.6.0',
-  titulo: 'Vision ICLVD v1.6.0',
-  subtitulo: 'Multimedia Pro (Pixabay + YouTube + Papelera), Peticiones de Oración A4, Grabadora por Partes, Pre-Culto y Lower Thirds OBS',
+  version: '1.7.0',
+  titulo: 'Vision ICLVD v1.7.0',
+  subtitulo: 'Audio Pro (USB/Zoom + Lectura Bíblica en Vivo + BM25), Grabación Continua sin Cortes, Multimedia Espiritual, Lista Drag & Drop y Editor de Letras Mejorado',
   puedesHacer: [
-    'Deslizar los 1.183 folletos únicos de forma continua (scroll infinito 50 en 50, igual que Alabanzas) con salto rápido por año.',
-    'Explorar fotos HD y videos en bucle desde Pixabay, Wikimedia, Openverse y NASA eligiendo la carpeta destino, y reproducir enlaces de YouTube como Presentación (con audio) o Fondo Silenciado.',
-    'Organizar tu galería con carpetas personalizadas (ahora con «General» y selector «Mover a carpeta» en cada tarjeta) y recuperar archivos desde la nueva Papelera de Reciclaje superior con opción de Vaciar Papelera.',
-    'Gestionar Peticiones de Oración desde WhatsApp, Zoom o diáconos por WiFi local y generar con 1 clic un PDF tamaño A4 dividido en 4 tarjetas recortables (2×2) para entregar al pastor en el púlpito.',
-    'Proyectar los 5 avisos oficiales del Tabernáculo (Síndicos, Directiva, Iglesia, Transmisión Internacional y Limpieza Semanal editable) con el nuevo cintillo Broadcast Glass oscuro y elegante.',
-    'Grabar el culto completo en paralelo mientras divides partes (Alabanzas, Predicación, Oración) en audio Opus ligero listo para compartir por WhatsApp.',
-    'Lanzar una Cuenta Regresiva Pre-Culto en el proyector y enviar subtítulos transparentes (Lower Thirds) a OBS Studio, ManyCam, vMix o Zoom mediante /stream-overlay.',
+    'Usar el Asistente de Audio Pro con resultados en tiempo real, detección de lectura bíblica en vivo (detecta el versículo aunque el pastor no diga la cita), citas de folletos ordenadas por relevancia real (BM25) con párrafo completo y preset 1-clic para Whisper / Groq directo desde tu consola USB o Zoom.',
+    'Navegar libremente entre Alabanzas, Biblia, Mensajes o Multimedia mientras grabas el culto: la grabadora ahora es global, nunca se corta y te muestra un control rápido 🔴 en la barra superior para dividir Alabanzas, Predicación u Oración.',
+    'Reordenar la Lista de Culto y el Plan de Servicio arrastrando con el mouse (⋮⋮) o con Alt + ↑/↓, y ampliarla a altura completa con el botón ⤢ sin doble scroll.',
+    'Buscar en Multimedia Fondos y Videos en Bucle 100% espirituales y reverentes (diccionario espiritual, filtro anti-ruido y colección curada de cielos, estrellas y amaneceres).',
+    'Agregar o editar alabanzas entrando directo a «Editar Letra / Texto» y ver las etiquetas de Estrofa / Coro / Puente separadas en una insignia pequeña y elegante tanto en cabina como en el proyector.',
   ],
   correcciones: [
-    'Corregidas las miniaturas rotas en Fondos Online (política CSP actualizada para imágenes HTTPS y videos).',
-    'Corregido el enlace «Sitio Oficial» en Ajustes para abrir la nueva web oficial en Vercel (vision-iclvd.vercel.app).',
-    'Corregida la creación y persistencia de carpetas personalizadas en Multimedia y eliminados todos los botones duplicados (Ajustes, Importar Medios, Fondos Online y Ambientes en Ajustes).',
-    'Actualizada la cifra oficial del catálogo a 1.183 mensajes únicos (~178.000 párrafos) en la aplicación y la web.',
+    'Corregido el fallo donde Web Speech se quedaba congelado en resultados parciales e ignoraba la consola USB / Zoom (ahora avisa y ofrece cambio directo a Whisper).',
+    'Corregidos los resultados desordenados en folletos de 1947 al usar el asistente de audio (ahora ordena por relevancia estadística BM25).',
+    'Corregido el corte de grabación al salir de la pestaña Consola de Servicio.',
+    'Corregidos los encabezados ESTROFA:/CORO: que quedaban dentro del texto gigante en canciones guardadas.',
   ],
   tenEnCuenta: [
-    'En Pixabay / Fondos puedes usar el catálogo gratis de inmediato y opcionalmente pegar tu API Key gratuita de pixabay.com para desbloquear millones de fotos y videos MP4.',
-    'La salida transparente /stream-overlay se activa automáticamente junto con el Servidor WiFi local.',
-    'Instaladores oficiales disponibles para Windows (.exe), macOS Apple Silicon e Intel (.dmg) y Linux (.AppImage).',
+    'Si conectas consola por USB (ej. USB Audio CODEC) o audio de Zoom, selecciona Whisper (Groq gratuito o Whisper Local) para capturar exactamente esa entrada.',
+    'La Lista de Culto resalta automáticamente en verde el canto o cita que está En Pantalla.',
   ],
 };
 

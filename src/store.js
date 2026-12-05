@@ -428,6 +428,18 @@ export const useStore = create((set) => ({
     return { listaCulto: lista };
   }),
 
+  reordenarListaCulto: (fromIndex, toIndex) => set((state) => {
+    const len = state.listaCulto.length;
+    if (fromIndex < 0 || fromIndex >= len || toIndex < 0 || toIndex >= len || fromIndex === toIndex) {
+      return {};
+    }
+    const lista = [...state.listaCulto];
+    const [moved] = lista.splice(fromIndex, 1);
+    lista.splice(toIndex, 0, moved);
+    guardarJson(SETLIST_KEY, lista);
+    return { listaCulto: lista };
+  }),
+
   vaciarListaCulto: () => {
     guardarJson(SETLIST_KEY, []);
     set({ listaCulto: [] });

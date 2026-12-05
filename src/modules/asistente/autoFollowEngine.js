@@ -2,6 +2,8 @@
 // 1) Detecta qué alabanza se está cantando (por frases recientes del micrófono) para sugerirla al instante.
 // 2) Detecta en qué estrofa va la canción activa para avanzar automáticamente sin saltos erróneos.
 
+import { extraerLetraCancion } from '../../utils/songUtils';
+
 const STOP_WORDS = new Set([
   'que', 'los', 'las', 'una', 'uno', 'con', 'por', 'para', 'del', 'como',
   'pero', 'mas', 'este', 'esta', 'esto', 'eso', 'esa', 'aqui', 'alla',
@@ -31,27 +33,29 @@ function significantWords(text) {
  * Devuelve hasta `limit` sugerencias ordenadas por confianza (0..100).
  */
 export function detectSungSong(recentTranscript, songs = [], limit = 3) {
-  const cleanRecent = normalizeLyricText(recentTranscript).slice(-180);
-  if (cleanRecent.length < 10 || !Array.isArray(songs) || songs.length === 0) return [];
+  const cleanRecent = normalizeLyricText(recentTranscript).slice(-220);
+  if (cleanRecent.length < 8 || !Array.isArray(songs) || songs.length === 0) return [];
 
   const recentWords = significantWords(cleanRecent);
   if (recentWords.length < 2) return [];
   const recentSet = new Set(recentWords);
 
-  // Construye bigramas y trigramas de las últimas palabras escuchadas
   const recentTokens = cleanRecent.split(' ').filter(Boolean);
   const trigrams = [];
   for (let i = 0; i <= recentTokens.length - 3; i += 1) {
     trigrams.push(`${recentTokens[i]} ${recentTokens[i + 1]} ${recentTokens[i + 2]}`);
   }
+  const bigrams = [];
+  for (let i = 0; i <= recentTokens.length - 2; i += 1) {
+    const bg = `${recentTokens[i]} ${recentTokens[i + 1]}`;
+    if (bg.length >= 7) bigrams.push(bg);
+  }
 
   const scored = [];
   for (const song of songs) {
-    if (!song || !song.titulo) continue;
-    const normTitle = normalizeLyricText(song.titulo);
-    const rawLyrics = Array.isArray(song.estrofas)
-      ? song.estrofas.map((e) => (typeof e === 'string' ? e : e?.texto || '')).join(' ')
-      : String(song.letra || song.texto || '');
+    if (!song || !(song.titulo || song.ti)) continue;
+    const normTitle = normalizeLyricText(song.titulo || song.ti);
+    const rawLyrics = extraerLetraCancion(song);
     const normLyrics = normalizeLyricText(rawLyrics);
     if (!normTitle && !normLyrics) continue;
 
@@ -59,7 +63,7 @@ export function detectSungSong(recentTranscript, songs = [], limit = 3) {
 
     // 1) Coincidencia directa del título completo dentro de lo escuchado
     const titleWithoutNum = normTitle.replace(/^\d+\s*/, '').trim();
-    if (titleWithoutNum.length >= 6 && cleanRecent.includes(titleWithoutNum)) {
+    if (titleWithoutNum.length >= 5 && cleanRecent.includes(titleWithoutNum)) {
       score += 65;
     }
 
@@ -71,20 +75,31 @@ export function detectSungSong(recentTranscript, songs = [], limit = 3) {
       }
     }
     if (matchedTrigrams > 0) {
-      score += Math.min(75, matchedTrigrams * 26);
+      score += Math.min(78, matchedTrigrams * 28);
     }
 
-    // 3) Coincidencia de palabras significativas en título
+    // 3) Respaldo de bigramas cuando el canto recién comienza o hay ruido ambiental
+    if (matchedTrigrams === 0 && bigrams.length > 0) {
+      let matchedBigrams = 0;
+      for (const bg of bigrams) {
+        if (normLyrics.includes(bg) || normTitle.includes(bg)) matchedBigrams += 1;
+      }
+      if (matchedBigrams >= 2) {
+        score += Math.min(48, matchedBigrams * 16);
+      }
+    }
+
+    // 4) Coincidencia de palabras significativas en título
     const titleWords = significantWords(titleWithoutNum);
     if (titleWords.length >= 2) {
       let titleHits = 0;
       for (const w of titleWords) if (recentSet.has(w)) titleHits += 1;
-      if (titleHits >= 2 && titleHits / titleWords.length >= 0.65) {
-        score += 35;
+      if (titleHits >= 2 && titleHits / titleWords.length >= 0.6) {
+        score += 36;
       }
     }
 
-    if (score >= 45) {
+    if (score >= 38) {
       scored.push({
         song,
         confidence: Math.min(99, Math.round(score)),

@@ -11,12 +11,12 @@ window.VISION_CONFIG = {
 
   // Versión de respaldo si GitHub API alcanza límite de consultas en la red del visitante
   fallbackRelease: {
-    tag: 'v1.6.0',
-    name: 'Vision ICLVD v1.6.0 — Multimedia Pro (Pixabay + YouTube + Papelera), Peticiones A4, Grabadora y Lower Thirds OBS',
-    date: '2026-12-01',
+    tag: 'v1.7.0',
+    name: 'Vision ICLVD v1.7.0 — Audio Pro, Grabadora Continua, Multimedia Espiritual, Lista Drag & Drop y Editor Mejorado',
+    date: '2026-12-05',
     sizeMB: '150.0 MB',
     downloadUrl:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/latest/download/Vision-ICLVD-Setup-1.6.0.exe',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/latest/download/Vision-ICLVD-Setup-1.7.0.exe',
     releaseUrl:
       'https://github.com/diazguifforfdy/vision-iclvd/releases/latest',
   },

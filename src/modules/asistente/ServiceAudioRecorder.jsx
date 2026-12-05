@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React from 'react';
 import {
   Mic,
   Square,
@@ -9,253 +9,33 @@ import {
   Monitor,
   Disc,
 } from 'lucide-react';
+import {
+  useServiceRecorder,
+  SEGMENT_PRESETS,
+  formatRecDuration,
+  formatRecSize,
+} from './ServiceRecorderContext';
 
-const SEGMENT_PRESETS = [
-  'Culto Completo',
-  'Alabanzas',
-  'Predicación',
-  'Oración y Cierre',
-  'Testimonios',
-];
+export default function ServiceAudioRecorder() {
+  const recorder = useServiceRecorder();
+  if (!recorder) return null;
 
-function formatDuration(sec) {
-  const s = Math.max(0, Math.floor(sec));
-  const hh = Math.floor(s / 3600);
-  const mm = Math.floor((s % 3600) / 60);
-  const ss = s % 60;
-  if (hh > 0) {
-    return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
-  }
-  return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
-}
-
-function formatSize(bytes) {
-  if (!bytes) return '0 KB';
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function pickSupportedAudioMime() {
-  if (typeof MediaRecorder === 'undefined') return '';
-  const candidates = [
-    'audio/webm;codecs=opus',
-    'audio/ogg;codecs=opus',
-    'audio/webm',
-    'audio/mp4',
-  ];
-  for (const mime of candidates) {
-    if (MediaRecorder.isTypeSupported(mime)) return mime;
-  }
-  return '';
-}
-
-export default function ServiceAudioRecorder({ onNotify }) {
-  const [sourceMode, setSourceMode] = useState('mic'); // 'mic' | 'system'
-  const [recording, setRecording] = useState(false);
-  const [currentPartName, setCurrentPartName] = useState('Alabanzas');
-  const [elapsedSec, setElapsedSec] = useState(0);
-  const [partElapsedSec, setPartElapsedSec] = useState(0);
-  const [clips, setClips] = useState([]);
-  const [errorMsg, setErrorMsg] = useState('');
-
-  const streamRef = useRef(null);
-  const fullRecorderRef = useRef(null);
-  const fullChunksRef = useRef([]);
-  const partRecorderRef = useRef(null);
-  const partChunksRef = useRef([]);
-  const partLabelRef = useRef('Alabanzas');
-  const partStartedAtRef = useRef(0);
-  const fullStartedAtRef = useRef(0);
-  const timerRef = useRef(null);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-      }
-      clips.forEach((c) => {
-        if (c.url) URL.revokeObjectURL(c.url);
-      });
-    };
-  }, []);
-
-  const finalizeBlobToClip = (chunks, label, durationSec, mimeType) => {
-    if (!chunks || !chunks.length) return;
-    const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
-    if (blob.size < 512) return;
-    const url = URL.createObjectURL(blob);
-    const ext = mimeType.includes('ogg') ? 'ogg' : mimeType.includes('mp4') ? 'm4a' : 'webm';
-    const slug = String(label || 'audio')
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '');
-    const dateStr = new Date().toISOString().slice(0, 10);
-    const clip = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      label,
-      durationSec: Math.max(1, Math.round(durationSec)),
-      sizeBytes: blob.size,
-      blob,
-      url,
-      filename: `${dateStr}-${slug || 'culto'}.${ext}`,
-      hora: new Date().toTimeString().slice(0, 5),
-    };
-    setClips((prev) => [clip, ...prev]);
-  };
-
-  const startPartRecorder = (stream, label, mimeType) => {
-    partChunksRef.current = [];
-    partLabelRef.current = label;
-    partStartedAtRef.current = Date.now();
-    setPartElapsedSec(0);
-    const opts = mimeType ? { mimeType, audioBitsPerSecond: 64000 } : { audioBitsPerSecond: 64000 };
-    const rec = new MediaRecorder(stream, opts);
-    rec.ondataavailable = (ev) => {
-      if (ev.data && ev.data.size > 0) partChunksRef.current.push(ev.data);
-    };
-    rec.onstop = () => {
-      const dur = (Date.now() - partStartedAtRef.current) / 1000;
-      finalizeBlobToClip(partChunksRef.current, partLabelRef.current, dur, mimeType);
-      partChunksRef.current = [];
-    };
-    rec.start(1000);
-    partRecorderRef.current = rec;
-  };
-
-  const startRecording = async () => {
-    setErrorMsg('');
-    try {
-      let stream;
-      if (sourceMode === 'system') {
-        const displayStream = await navigator.mediaDevices.getDisplayMedia({
-          video: true,
-          audio: true,
-        });
-        const audioTracks = displayStream.getAudioTracks();
-        displayStream.getVideoTracks().forEach((t) => t.stop());
-        if (!audioTracks.length) {
-          throw new Error('No se detectó audio del sistema/Zoom. Intenta con Micrófono o consola.');
-        }
-        stream = new MediaStream(audioTracks);
-      } else {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false,
-          },
-        });
-      }
-
-      const mimeType = pickSupportedAudioMime();
-      streamRef.current = stream;
-
-      // 1) Grabador maestro: Culto Completo sin cortes
-      fullChunksRef.current = [];
-      fullStartedAtRef.current = Date.now();
-      const opts = mimeType ? { mimeType, audioBitsPerSecond: 64000 } : { audioBitsPerSecond: 64000 };
-      const fullRec = new MediaRecorder(stream, opts);
-      fullRec.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) fullChunksRef.current.push(ev.data);
-      };
-      fullRec.onstop = () => {
-        const dur = (Date.now() - fullStartedAtRef.current) / 1000;
-        finalizeBlobToClip(fullChunksRef.current, 'Culto Completo', dur, mimeType);
-        fullChunksRef.current = [];
-      };
-      fullRec.start(1000);
-      fullRecorderRef.current = fullRec;
-
-      // 2) Grabador de segmento actual (ej. Alabanzas -> Predicación -> Oración)
-      startPartRecorder(stream, currentPartName, mimeType);
-
-      setRecording(true);
-      setElapsedSec(0);
-      setPartElapsedSec(0);
-      timerRef.current = setInterval(() => {
-        setElapsedSec((Date.now() - fullStartedAtRef.current) / 1000);
-        setPartElapsedSec((Date.now() - partStartedAtRef.current) / 1000);
-      }, 500);
-
-      onNotify?.(`🎙️ Grabación iniciada (Culto Completo + Parte «${currentPartName}»).`);
-    } catch (err) {
-      setErrorMsg(err?.message || 'No se pudo acceder al micrófono o audio del equipo.');
-    }
-  };
-
-  const splitToNextPart = (nextLabel) => {
-    if (!recording || !streamRef.current) return;
-    const label = String(nextLabel || 'Predicación').trim() || 'Segmento';
-    const prevName = partLabelRef.current;
-    const mimeType = pickSupportedAudioMime();
-
-    if (partRecorderRef.current && partRecorderRef.current.state === 'recording') {
-      partRecorderRef.current.stop();
-    }
-    setCurrentPartName(label);
-    setTimeout(() => {
-      if (streamRef.current && fullRecorderRef.current?.state === 'recording') {
-        startPartRecorder(streamRef.current, label, mimeType);
-      }
-    }, 150);
-    onNotify?.(`✂️ Parte «${prevName}» guardada. Grabando ahora «${label}» (el Culto Completo sigue grabando sin pausa).`);
-  };
-
-  const stopRecording = () => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    if (partRecorderRef.current && partRecorderRef.current.state !== 'inactive') {
-      try { partRecorderRef.current.stop(); } catch {}
-    }
-    if (fullRecorderRef.current && fullRecorderRef.current.state !== 'inactive') {
-      try { fullRecorderRef.current.stop(); } catch {}
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    setRecording(false);
-    onNotify?.('⏹️ Grabación finalizada. Tus audios ya están listos para guardar y compartir por WhatsApp.');
-  };
-
-  const saveClipForWhatsApp = async (clip) => {
-    try {
-      if (window.electronAPI?.saveAudioRecording) {
-        const ab = await clip.blob.arrayBuffer();
-        const bytes = Array.from(new Uint8Array(ab));
-        const res = await window.electronAPI.saveAudioRecording({
-          audioBytes: bytes,
-          defaultFilename: clip.filename,
-        });
-        if (res?.ok) {
-          onNotify?.(`Audio «${clip.label}» guardado y listo para enviar por WhatsApp.`);
-        } else if (res?.error) {
-          onNotify?.('No se pudo guardar el audio: ' + res.error);
-        }
-        return;
-      }
-      // Fallback en navegador
-      const a = document.createElement('a');
-      a.href = clip.url;
-      a.download = clip.filename;
-      a.click();
-    } catch (err) {
-      onNotify?.('Error guardando audio: ' + (err?.message || err));
-    }
-  };
-
-  const deleteClip = (id) => {
-    setClips((prev) => {
-      const target = prev.find((c) => c.id === id);
-      if (target?.url) URL.revokeObjectURL(target.url);
-      return prev.filter((c) => c.id !== id);
-    });
-  };
+  const {
+    sourceMode,
+    setSourceMode,
+    recording,
+    currentPartName,
+    setCurrentPartName,
+    elapsedSec,
+    partElapsedSec,
+    clips,
+    errorMsg,
+    startRecording,
+    splitToNextPart,
+    stopRecording,
+    saveClipForWhatsApp,
+    deleteClip,
+  } = recorder;
 
   return (
     <div className="p-4 rounded-2xl bg-zinc-900/65 border border-white/[0.08] space-y-3.5">
@@ -271,9 +51,9 @@ export default function ServiceAudioRecorder({ onNotify }) {
             <Disc size={18} />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-white">Grabadora del Culto por Partes (Lista para WhatsApp)</h3>
+            <h3 className="text-sm font-bold text-white">Grabadora del Culto por Partes (Continua sin cortes)</h3>
             <p className="text-[11px] text-zinc-400">
-              Graba el culto completo en paralelo y separa automáticamente Alabanzas, Predicación u Oración (~28 MB/hora en Opus).
+              Sigue grabando aunque cambies a Alabanzas, Biblia o Mensajes · Separa partes en audio ligero listo para WhatsApp.
             </p>
           </div>
         </div>
@@ -282,10 +62,10 @@ export default function ServiceAudioRecorder({ onNotify }) {
           <div className="flex items-center gap-3 px-3 py-1.5 rounded-xl bg-red-950/50 border border-red-500/40">
             <span className="w-2 h-2 rounded-full bg-red-500 animate-ping" />
             <span className="text-xs font-mono font-bold text-red-200">
-              Total {formatDuration(elapsedSec)}
+              Total {formatRecDuration(elapsedSec)}
             </span>
             <span className="text-[11px] font-mono text-zinc-400">
-              · Parte «{currentPartName}»: {formatDuration(partElapsedSec)}
+              · Parte «{currentPartName}»: {formatRecDuration(partElapsedSec)}
             </span>
           </div>
         )}
@@ -385,7 +165,7 @@ export default function ServiceAudioRecorder({ onNotify }) {
                   <div className="text-xs font-bold text-white flex items-center gap-2">
                     <span>{c.label}</span>
                     <span className="text-[10px] font-mono text-zinc-400">
-                      {formatDuration(c.durationSec)} · {formatSize(c.sizeBytes)}
+                      {formatRecDuration(c.durationSec)} · {formatRecSize(c.sizeBytes)}
                     </span>
                   </div>
                   <div className="text-[10px] text-zinc-500 font-mono truncate">{c.filename}</div>

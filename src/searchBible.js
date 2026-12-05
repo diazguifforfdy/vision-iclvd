@@ -57,7 +57,7 @@ export function buildBibleIndex(bibliaArray) {
   });
 }
 
-// Búsqueda rápida multi-término insensible a acentos, priorizando frase exacta y coincidencia completa
+// Búsqueda rápida multi-término insensible a acentos, priorizando frase exacta y mayor coincidencia de palabras
 export function suggestBible(query, limit = 50) {
   if (!built && pendingSource) {
     buildNow(pendingSource);
@@ -69,7 +69,7 @@ export function suggestBible(query, limit = 50) {
   if (tokens.length === 0) return [];
 
   const exactMatches = [];
-  const tokenMatches = [];
+  const scoredMatches = [];
 
   for (let i = 0; i < indexedVerses.length; i += 1) {
     const item = indexedVerses[i];
@@ -86,30 +86,101 @@ export function suggestBible(query, limit = 50) {
       continue;
     }
 
-    if (tokens.length > 1 && tokenMatches.length < limit * 2) {
-      let allMatch = true;
+    if (tokens.length > 1) {
+      let hits = 0;
       for (let t = 0; t < tokens.length; t += 1) {
         const tok = tokens[t];
-        if (!hay.includes(tok) && !item._bookNorm.includes(tok)) {
-          allMatch = false;
-          break;
+        if (hay.includes(tok) || item._bookNorm.includes(tok)) {
+          hits += 1;
         }
       }
-      if (allMatch) {
-        tokenMatches.push({
+      const minRequired = tokens.length >= 3 ? Math.max(2, Math.ceil(tokens.length * 0.6)) : tokens.length;
+      if (hits >= minRequired) {
+        scoredMatches.push({
           libro: item.libro,
           capitulo: item.capitulo,
           numero: item.numero,
           texto: item.texto,
+          _hits: hits,
         });
       }
     }
   }
 
-  return exactMatches.concat(tokenMatches).slice(0, limit);
+  if (scoredMatches.length > 1) {
+    scoredMatches.sort((a, b) => b._hits - a._hits);
+  }
+
+  return exactMatches
+    .concat(scoredMatches.slice(0, limit).map(({ _hits, ...rest }) => rest))
+    .slice(0, limit);
+}
+
+const READING_STOP = new Set([
+  'para', 'como', 'pero', 'porque', 'cuando', 'donde', 'quien', 'todo', 'toda',
+  'todos', 'todas', 'esta', 'este', 'esto', 'estos', 'aqui', 'ahora', 'entonces',
+  'sobre', 'entre', 'hasta', 'desde', 'segun', 'contra', 'dice', 'dijo', 'senor',
+  'dios', 'cristo', 'jesus', 'amen', 'hermanos', 'biblia', 'capitulo', 'verso',
+]);
+
+/**
+ * Detecta si el pastor o lector está leyendo un versículo en voz alta aunque NO haya dicho el libro/capítulo.
+ * Ej: "cuán hermosos son sobre los montes los pies del que trae alegres nuevas" -> Isaías 52:7.
+ */
+export function matchLiveBibleReading(transcript, limit = 3) {
+  if (!built && pendingSource) {
+    buildNow(pendingSource);
+  }
+  const clean = normalize(transcript).slice(-240);
+  if (clean.length < 18 || indexedVerses.length === 0) return [];
+
+  const tokens = clean.split(' ').filter((w) => w.length >= 4 && !READING_STOP.has(w));
+  if (tokens.length < 3) return [];
+
+  const uniqueTokens = Array.from(new Set(tokens.slice(-12)));
+  const rawWords = clean.split(' ').filter(Boolean).slice(-18);
+  const trigrams = [];
+  for (let i = 0; i <= rawWords.length - 3; i += 1) {
+    const tri = `${rawWords[i]} ${rawWords[i + 1]} ${rawWords[i + 2]}`;
+    if (tri.length >= 11) trigrams.push(tri);
+  }
+
+  const scored = [];
+  for (let i = 0; i < indexedVerses.length; i += 1) {
+    const item = indexedVerses[i];
+    const hay = item._norm;
+
+    let tokenHits = 0;
+    for (let t = 0; t < uniqueTokens.length; t += 1) {
+      if (hay.includes(uniqueTokens[t])) tokenHits += 1;
+    }
+    if (tokenHits < 3) continue;
+
+    let triHits = 0;
+    for (let g = 0; g < trigrams.length; g += 1) {
+      if (hay.includes(trigrams[g])) triHits += 1;
+    }
+
+    const score = tokenHits / Math.min(7, uniqueTokens.length) * 0.65 + Math.min(0.45, triHits * 0.22);
+    if (score >= 0.48 || triHits >= 1) {
+      scored.push({
+        book: item.libro,
+        chapter: item.capitulo,
+        verse: item.numero,
+        text: item.texto,
+        ref: `${item.libro} ${item.capitulo}:${item.numero}`,
+        confidence: triHits >= 1 && tokenHits >= 4 ? 'lectura' : 'tema',
+        score: Math.min(0.99, score),
+      });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, limit);
 }
 
 export default {
   buildBibleIndex,
   suggestBible,
+  matchLiveBibleReading,
 };
