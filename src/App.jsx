@@ -65,7 +65,7 @@ import {
   Layers, Eye, EyeOff, Moon, Zap, Volume2, Palette, BookOpen, Heart, 
   RotateCcw, Pencil, Trash2, Plus, X, ChevronRight, List, ListMusic, FileText, Sliders,
   ListPlus, ChevronUp, ChevronDown, Megaphone, ExternalLink, QrCode, Monitor, FolderOpen,
-  Languages, Upload, Sparkles, Calendar, Wifi, Star, Film, Globe, Pin, HelpCircle, Ban, Youtube, Scissors, Square
+  Languages, Upload, Sparkles, Calendar, Wifi, Star, Film, Globe, Pin, HelpCircle, Ban, Youtube, Scissors, Square, Mic, Radio
 } from 'lucide-react';
 import { buildSongsIndex } from './search';
 import { buildBibleIndex, suggestBible, parseBibleCitation } from './searchBible';
@@ -384,6 +384,8 @@ function Operador() {
   const [searchBiblia, setSearchBiblia] = useState('');
   const [bibleBookFilter, setBibleBookFilter] = useState('');
   const [showBibleGrid, setShowBibleGrid] = useState(true);
+  const [assistantStatus, setAssistantStatus] = useState({ listening: false, audioLevel: 0, totalSuggestions: 0 });
+  const assistantControlRef = useRef(null);
   const [imageSearchTerm, setImageSearchTerm] = useState('');
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState('estilos');
@@ -1962,6 +1964,14 @@ function Operador() {
           <Megaphone size={21} />
         </button>
 
+        <button onClick={() => setActiveTab('asistente')} title="Copiloto IA (Audio en Vivo · Alabanzas, Biblia y Folletos)"
+          className={`relative p-3.5 rounded-2xl transition-all ${activeTab === 'asistente' ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
+          <Mic size={21} />
+          {assistantStatus.listening && (
+            <span className="absolute top-2 right-2 w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse ring-2 ring-[#070a0f]" />
+          )}
+        </button>
+
         <div className="mt-auto flex flex-col gap-2.5 pb-2">
           <button
             type="button"
@@ -2098,8 +2108,38 @@ function Operador() {
               <span className="text-xs font-extrabold uppercase tracking-widest text-amber-300">Consola de Servicio · Avisos, Peticiones & Transmisión</span>
             </div>
           )}
+          {activeTab === 'asistente' && (
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xs font-extrabold uppercase tracking-widest text-emerald-300">Copiloto IA · Escucha en Vivo (Consola USB / Zoom)</span>
+            </div>
+          )}
 
           <div className="flex items-center gap-2 ml-auto shrink-0">
+            <div className={`inline-flex items-center rounded-lg border text-xs font-semibold overflow-hidden transition ${
+              assistantStatus.listening
+                ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-200'
+                : 'bg-white/[0.04] border-white/[0.08] text-zinc-300'
+            }`}>
+              <button
+                type="button"
+                onClick={() => assistantControlRef.current?.toggle?.()}
+                title={assistantStatus.listening ? 'Detener escucha del Copiloto IA' : 'Iniciar escucha de audio en vivo (Consola USB / Zoom)'}
+                className="inline-flex items-center gap-1.5 px-2.5 py-2 hover:bg-white/[0.06] transition"
+              >
+                {assistantStatus.listening ? <Radio size={13} className="animate-pulse text-emerald-400" /> : <Mic size={13} />}
+                <span className="hidden xl:inline">{assistantStatus.listening ? 'IA ON' : 'IA'}</span>
+              </button>
+              {activeTab !== 'asistente' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('asistente')}
+                  title="Abrir sección Copiloto IA"
+                  className="px-2 py-2 border-l border-white/[0.08] hover:bg-white/[0.06] text-[11px] font-bold transition"
+                >
+                  {assistantStatus.totalSuggestions > 0 ? `${assistantStatus.totalSuggestions}` : 'Ver'}
+                </button>
+              )}
+            </div>
             <RecordingHeaderPill onOpenRecorder={() => setActiveTab('alertas')} />
             {displays.length > 1 && (
               <select
@@ -2173,7 +2213,7 @@ function Operador() {
           </div>
         </header>
 
-      {activeTab === 'mensajes' ? (
+      {activeTab !== 'asistente' && (activeTab === 'mensajes' ? (
         <div className="flex-1 flex overflow-hidden min-h-0">
           <MensajesView listWidth={mensajesListWidth} onListSplitterDown={onMensajesListResize} />
           <div onMouseDown={onMensajesPanelResize} className="w-1.5 shrink-0 cursor-col-resize bg-white/[0.05] hover:bg-emerald-500/60 transition-colors" title="Arrastrar para ajustar" />
@@ -3270,59 +3310,75 @@ function Operador() {
           </aside>
 
         </main>
-      )}
-      </div>
+      ))}
 
-      {/* ASISTENTE DE AUDIO EN VIVO (ZOOM / PC / MICRÓFONO + MODO AUTOMÁTICO / COPILOTO) */}
-      <LiveAudioAssistant
-        bibliaData={bibliaData}
-        allSongs={allSongs}
-        activeSongStanzas={selectedSongStanzas}
-        activeStanzaIndex={selectedSongStanzas.findIndex((s) => s === texto || (typeof s === 'object' && s?.texto === texto))}
-        modoBilingue={modoBilingue}
-        onProjectVerse={(esText, esRef, enText, enRef) => {
-          enviarTexto(esText, esRef, {
-            textoSecundario: enText || '',
-            tituloSecundario: enRef || '',
-            etiquetaSeccion: enText ? 'ES · EN' : 'BIBLIA',
-          });
-        }}
-        onOpenBibleVerse={(book, chapter, verse) => {
-          setActiveTab('biblias');
-          if (book) setSelectedBook(book);
-          if (chapter) setSelectedChapter(Number(chapter));
-          if (verse) setSelectedVerse(Number(verse));
-        }}
-        onProjectQuote={(quoteText, quoteTitle) => {
-          enviarTexto(quoteText, quoteTitle, { etiquetaSeccion: 'MENSAJE' });
-        }}
-        onOpenMessage={(m) => {
-          setActiveTab('mensajes');
-          if (m?.titulo) mostrarAviso(`Abriendo Mensajes — busca «${m.codigo || m.titulo}»`);
-        }}
-        onSelectSong={(song, projectFirst = false) => {
-          if (!song) return;
-          setActiveTab('canciones');
-          setCancionSeleccionada(song);
-          if (projectFirst) {
-            proyectarEstrofa(song, 0);
-            mostrarAviso(`🎵 Proyectando alabanza detectada: ${song.titulo}`);
-          } else {
-            mostrarAviso(`🎵 Alabanza abierta en cabina: ${song.titulo}`);
-          }
-        }}
-        onSelectStanza={(idx) => {
-          if (cancionSeleccionada && idx >= 0) {
-            proyectarEstrofa(cancionSeleccionada, idx);
-          }
-        }}
-        onAddToSetlist={(item) => {
-          agregarAListaCulto(item);
-          mostrarAviso(`Agregado a Lista de Culto: ${item.titulo}`);
-        }}
-        onTranscriptChunk={(chunk) => agregarTranscripcionBitacora(chunk)}
-        onNotify={mostrarAviso}
-      />
+      {/* SECCIÓN DEDICADA: COPILOTO IA (siempre montada en segundo plano para no cortar el audio al cambiar de pestaña) */}
+      <div className={activeTab === 'asistente' ? 'flex-1 flex overflow-hidden min-h-0' : 'hidden'}>
+        <LiveAudioAssistant
+          bibliaData={bibliaData}
+          allSongs={allSongs}
+          activeSongStanzas={selectedSongStanzas}
+          activeStanzaIndex={selectedSongStanzas.findIndex((s) => s === texto || (typeof s === 'object' && s?.texto === texto))}
+          modoBilingue={modoBilingue}
+          onProjectVerse={(esText, esRef, enText, enRef) => {
+            enviarTexto(esText, esRef, {
+              textoSecundario: enText || '',
+              tituloSecundario: enRef || '',
+              etiquetaSeccion: enText ? 'ES · EN' : 'BIBLIA',
+            });
+          }}
+          onOpenBibleVerse={(book, chapter, verse) => {
+            setActiveTab('biblias');
+            if (book) setSelectedBook(book);
+            if (chapter) setSelectedChapter(Number(chapter));
+            if (verse) setSelectedVerse(Number(verse));
+          }}
+          onProjectQuote={(quoteText, quoteTitle) => {
+            enviarTexto(quoteText, quoteTitle, { etiquetaSeccion: 'MENSAJE' });
+          }}
+          onOpenMessage={(m) => {
+            setActiveTab('mensajes');
+            if (m?.titulo) mostrarAviso(`Abriendo Mensajes — busca «${m.codigo || m.titulo}»`);
+          }}
+          onSelectSong={(song, projectFirst = false) => {
+            if (!song) return;
+            setActiveTab('canciones');
+            setCancionSeleccionada(song);
+            if (projectFirst) {
+              proyectarEstrofa(song, 0);
+              mostrarAviso(`🎵 Proyectando alabanza detectada: ${song.titulo}`);
+            } else {
+              mostrarAviso(`🎵 Alabanza abierta en cabina: ${song.titulo}`);
+            }
+          }}
+          onSelectStanza={(idx) => {
+            if (cancionSeleccionada && idx >= 0) {
+              proyectarEstrofa(cancionSeleccionada, idx);
+            }
+          }}
+          onAddToSetlist={(item) => {
+            agregarAListaCulto(item);
+            mostrarAviso(`Agregado a Lista de Culto: ${item.titulo}`);
+          }}
+          onTranscriptChunk={(chunk) => agregarTranscripcionBitacora(chunk)}
+          onStatusChange={setAssistantStatus}
+          controlRef={assistantControlRef}
+          onOpenSummary={() => setShowResumenModal(true)}
+          onNotify={mostrarAviso}
+        />
+        <aside className="w-88 min-w-[320px] max-w-[360px] flex-shrink-0 flex flex-col border-l border-white/[0.06] bg-[#0b0f17] p-4 gap-3 overflow-hidden">
+          <PanelServicio
+            onActivarItem={activarItemListaCulto}
+            proyectorAbierto={proyectorAbierto}
+            onToggleProyector={() => toggleAbrirProyector(false)}
+            remoteActive={remoteStatus.running}
+            remoteClientsCount={(remoteStatus.clients || []).length}
+            onOpenRemoteSettings={abrirAjustesRemoto}
+            onOpenPlanTab={() => setActiveTab('plan')}
+          />
+        </aside>
+      </div>
+      </div>
       </div>
 
       {/* Panel lateral vertical: Configuración (Estilos y Pantalla / Control Remoto WiFi / Acerca de & Respaldos) */}

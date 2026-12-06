@@ -1,24 +1,23 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.8.1',
-  titulo: 'Vision ICLVD v1.8.1',
-  subtitulo: 'Whisper IA Local Integrado (Sin Claves), Letras Más Grandes en Proyector, Pexels & Unsplash y Biblia en 2 Columnas con Cuadrícula Numérica',
+  version: '1.9.0',
+  titulo: 'Vision ICLVD v1.9.0',
+  subtitulo: 'Sección Dedicada Copiloto IA, Puntos Relevantes en el Resumen del Culto, Etiqueta Flotante en Alabanzas y Fix en Pexels · Unsplash',
   puedesHacer: [
-    'Usar el Asistente de Audio con Whisper IA Local Integrado desde el primer clic (sin API keys ni depender de Web Speech) leyendo directo tu consola USB Audio CODEC o Zoom, con seguimiento automático de estrofas mejorado incluso cuando empiezan con I, II, III, IV.',
-    'Proyectar alabanzas con letra más grande y limpia: quitamos el título superior y la etiqueta superior en cantos para dar máximo espacio a cada estrofa (manteniendo el título discreto en la barra inferior y conservando encabezados en Biblia, Mensajes y Sermón).',
-    'Buscar fondos HD, videos en bucle y mapas bíblicos en Pexels, Unsplash y catálogo libre limpio (StockSnap + Rawpixel), soportando palabras separadas por coma como "biblia, luz".',
-    'Navegar la Biblia en 2 columnas paralelas (Antiguo Testamento | Nuevo Testamento), filtrar libros al instante, usar la cuadrícula rápida de Capítulos/Versículos en 2 clics o saltar directo escribiendo "Juan 3:16" + Enter.',
+    'Usar la nueva sección lateral Copiloto IA con las 3 columnas limpias a altura completa (sin tapar Alabanzas, Biblia ni Multimedia) y con control compacto IA en la barra superior.',
+    'Elegir la potencia del motor Whisper IA Local (Ligero 39 MB / Preciso 75 MB / Pro 240 MB), con corte inteligente por pausas naturales, corrector fonético bíblico y modo Todo / Alabanza / Predicación / Oración.',
+    'Ver la transcripción del culto y los Puntos Relevantes detectados automáticamente dentro de «Resumen» (listos para pasar a Notas Clave, PDF A4 y WhatsApp).',
+    'Abrir el buscador Pexels · Unsplash para descargar fotos HD, videos en bucle y mapas bíblicos directo a tus carpetas o usarlos de fondo al instante.',
+    'Ver la etiqueta discreta de Estrofa / Coro / Puente flotando en el margen superior del proyector sin reducir en nada el tamaño gigante de las letras.',
   ],
   correcciones: [
-    'Corregido el error de renderizado ("List is not defined") al abrir la pestaña Biblia en v1.8.0.',
-    'Corregido el fallo de red de Web Speech en Electron que mostraba la barra de audio activa pero nunca sugería citas ni folletos.',
-    'Eliminado Pixabay y los resultados ruidosos de Flickr en la búsqueda multimedia.',
-    'Corregida la detección de estrofas con números romanos (I, II, III, IV) en el piloto automático de alabanzas.',
+    'Corregido el problema por el cual el buscador Pexels · Unsplash no se abría desde Multimedia.',
+    'Eliminados los falsos positivos del Copiloto IA durante momentos de oración gracias al detector de oración y selector de etapa del culto.',
   ],
   tenEnCuenta: [
-    'Al activar por primera vez Whisper IA Local Integrado, descarga automáticamente ~39 MB del modelo y queda guardado en el equipo para uso 100% offline.',
-    'En Pexels · Unsplash puedes conectar tus claves gratuitas para resultados ilimitados o usar el catálogo libre integrado sin claves.',
+    'El Copiloto IA sigue escuchando en segundo plano aunque cambies entre Alabanzas, Biblia o Fondos.',
+    'Si deseas mayor precisión en español con eco de iglesia, selecciona "Preciso (~75 MB)" o "Pro (~240 MB)" en Ajustes IA dentro de Copiloto IA.',
   ],
 };
 

@@ -410,6 +410,21 @@ export default function ProyectorView() {
           </div>
         )}
 
+        {/* Etiqueta flotante minimalista en el margen superior (no resta espacio ni reduce la letra) */}
+        {!isBlackout &&
+          showText &&
+          etiquetaSeccion &&
+          !/^(BIBLIA|ES\s*·\s*EN|MENSAJE|SERM[OÓ]N|PUNTO|🙏|AVISO|PETICI[OÓ]N)/i.test(String(etiquetaSeccion).trim()) && (
+            <div className="pointer-events-none absolute top-[2.6%] left-0 right-0 z-20 flex justify-center px-6">
+              <span
+                className="text-[clamp(10px,1.45vh,14px)] font-semibold uppercase tracking-[0.28em] text-white/55"
+                style={{ textShadow: `0 1px 10px ${shadowPrimary}` }}
+              >
+                {etiquetaSeccion}
+              </span>
+            </div>
+          )}
+
         {/* Contenido principal proyectado */}
         <div
           ref={blockRef}

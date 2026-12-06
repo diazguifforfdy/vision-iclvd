@@ -162,6 +162,16 @@ export default function PanelServicio({
                   <div className="absolute border border-dashed border-emerald-400/55" style={{ inset: '10%' }} />
                 </div>
               )}
+              {!isBlackout &&
+                showText &&
+                etiquetaSeccion &&
+                !/^(BIBLIA|ES\s*·\s*EN|MENSAJE|SERM[OÓ]N|PUNTO|🙏|AVISO|PETICI[OÓ]N)/i.test(String(etiquetaSeccion).trim()) && (
+                  <div className="pointer-events-none absolute top-1.5 left-0 right-0 z-10 flex justify-center">
+                    <span className="text-[7px] font-semibold uppercase tracking-[0.22em] text-white/55 drop-shadow">
+                      {etiquetaSeccion}
+                    </span>
+                  </div>
+                )}
               {!isBlackout && showText && (
                 <div className={`relative z-10 w-full break-words px-2 ${textAlignClass}`}>
                   {(/^(BIBLIA|ES\s*·\s*EN|MENSAJE|SERM[OÓ]N|PUNTO|🙏|AVISO|PETICI[OÓ]N)/i.test(String(etiquetaSeccion || '').trim()) ||

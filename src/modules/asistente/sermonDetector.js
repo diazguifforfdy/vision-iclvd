@@ -204,3 +204,98 @@ export function extractSermonTopics(transcript, maxKeywords = 5) {
     query: ranked.slice(0, 3).join(' '),
   };
 }
+
+// Corrector fonético ligero para errores frecuentes de ASR en eco de iglesia
+const CHURCH_PHONETIC_FIXES = [
+  [/\bsenticiones\b/gi, 'bendiciones'],
+  [/\bsaburiendo\b/gi, 'sabiduría'],
+  [/\bbendision(es)?\b/gi, 'bendición$1'],
+  [/\bapocalipsi\b/gi, 'Apocalipsis'],
+  [/\bcorintio\b/gi, 'Corintios'],
+  [/\befesio\b/gi, 'Efesios'],
+  [/\bfilipense\b/gi, 'Filipenses'],
+  [/\bcolosense\b/gi, 'Colosenses'],
+  [/\btesalonicense\b/gi, 'Tesalonicenses'],
+  [/\bhebreo\b/gi, 'Hebreos'],
+  [/\bgalata\b/gi, 'Gálatas'],
+  [/\bhabacu\b/gi, 'Habacuc'],
+  [/\bbranjam\b|\bbranam\b/gi, 'Branham'],
+  [/\btabernaculo\b/gi, 'Tabernáculo'],
+  [/\bseptimo sello\b/gi, 'Séptimo Sello'],
+  [/\bedades de la iglesia\b/gi, 'Edades de la Iglesia'],
+];
+
+export function correctChurchSpeech(text) {
+  let out = String(text || '').trim();
+  if (!out) return '';
+  for (const [pattern, replacement] of CHURCH_PHONETIC_FIXES) {
+    out = out.replace(pattern, replacement);
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+// Detecta si el fragmento reciente corresponde a una oración congregacional/pastoral
+export function detectPrayerSpeech(text) {
+  const norm = NORMALIZE(text);
+  if (!norm || norm.length < 18) return false;
+  // Si mencionó explícitamente libro + capítulo, NO es solo oración
+  if (detectBibleReferences(text).length > 0) return false;
+
+  const prayerMarkers = [
+    /\b(senor|padre|dios)\s+(jesus|celestial|todopoderoso|bendito|amado)?\s*(te\s+)?(pedimos|damos\s+gracias|rogamos|suplicamos|agradecemos|bendice|guarda|sana|ayuda)\b/,
+    /\ben\s+(el\s+)?nombre\s+de\s+(jesus|jesucristo|cristo)\b/,
+    /\bte\s+(lo\s+)?pedimos\b/,
+    /\bpor\s+cada\s+(uno\s+de\s+)?(mis|tus|los)\s+hermanos\b/,
+    /\bcubre(nos)?\s+con\s+tu\s+sangre\b/,
+  ];
+  return prayerMarkers.some((rx) => rx.test(norm));
+}
+
+// Extrae los puntos más relevantes de la predicación a partir de las transcripciones guardadas
+export function extractRelevantPoints(transcriptions = [], maxPoints = 6) {
+  if (!Array.isArray(transcriptions) || transcriptions.length === 0) return [];
+
+  const fullText = transcriptions.map((t) => String(t?.texto || t || '')).join(' ');
+  const { keywords } = extractSermonTopics(fullText, 10);
+  const kwSet = new Set(keywords);
+
+  const scored = [];
+  const seenNorm = new Set();
+
+  for (const entry of transcriptions) {
+    const raw = correctChurchSpeech(typeof entry === 'string' ? entry : entry?.texto || '');
+    const hora = typeof entry === 'object' ? entry?.hora || '' : '';
+    if (raw.length < 32) continue;
+
+    // Separar por oraciones limpias
+    const sentences = raw
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 28 && s.length <= 240);
+
+    for (const s of (sentences.length ? sentences : [raw.slice(0, 220)])) {
+      const norm = NORMALIZE(s);
+      if (!norm || seenNorm.has(norm)) continue;
+      if (detectPrayerSpeech(s)) continue;
+
+      const words = norm.split(/\s+/).filter((w) => w.length >= 4);
+      if (words.length < 5) continue;
+
+      let kwHits = 0;
+      for (const w of words) {
+        if (kwSet.has(w)) kwHits += 1;
+      }
+      const hasBibleRef = detectBibleReferences(s).length > 0 ? 2 : 0;
+      const hasDoctrinalCue = /\b(fe|gracia|espiritu|salvacion|promesa|palabra|revelacion|profeta|sello|trompeta|venida|rapto|novia|iglesia|cristo|senor)\b/i.test(norm) ? 1.5 : 0;
+      const score = kwHits + hasBibleRef + hasDoctrinalCue + Math.min(2, words.length / 10);
+
+      if (score >= 2.5) {
+        seenNorm.add(norm);
+        scored.push({ hora, texto: s, score });
+      }
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, maxPoints).map(({ hora, texto }) => ({ hora, texto }));
+}

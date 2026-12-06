@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
-  X, FileDown, Copy, Check, Trash2, Music, BookOpen, ScrollText, Mic, FileText,
+  X, FileDown, Copy, Check, Trash2, Music, BookOpen, ScrollText, Mic, FileText, Sparkles,
 } from 'lucide-react';
 import { useStore } from '../../store';
+import { extractRelevantPoints } from '../../modules/asistente/sermonDetector';
 
 function escapeHtml(str) {
   return String(str || '')
@@ -88,12 +89,14 @@ export default function ResumenCultoModal({ onClose, onNotify }) {
     }
 
     const transcripciones = bitacoraCulto?.transcripciones || [];
+    const relevantPoints = extractRelevantPoints(transcripciones, 6);
 
     return {
       canciones: Array.from(cancionesMap.values()),
       versiculos,
       mensajes,
       transcripciones,
+      relevantPoints,
     };
   }, [bitacoraCulto, listaCulto]);
 
@@ -136,6 +139,14 @@ export default function ResumenCultoModal({ onClose, onNotify }) {
       lines.push('');
     }
 
+    if (summary.relevantPoints.length > 0) {
+      lines.push(`✨ *PUNTOS RELEVANTES DE LA PREDICACIÓN:*`);
+      summary.relevantPoints.forEach((p) => {
+        lines.push(`• ${p.texto}`);
+      });
+      lines.push('');
+    }
+
     if (notasResumen.trim()) {
       lines.push(`📝 *PUNTOS CLAVE Y NOTAS:*`);
       lines.push(notasResumen.trim());
@@ -143,7 +154,7 @@ export default function ResumenCultoModal({ onClose, onNotify }) {
     }
 
     if (summary.transcripciones.length > 0) {
-      lines.push(`🎧 *EXTRACTOS CAPTURADOS EN AUDIO:*`);
+      lines.push(`🎧 *TRANSCRIPCIÓN DEL CULTO:*`);
       summary.transcripciones.slice(-8).forEach((t) => {
         lines.push(`• [${t.hora}] ${t.texto}`);
       });
@@ -189,6 +200,20 @@ export default function ResumenCultoModal({ onClose, onNotify }) {
           .join('')
       : '';
 
+    const puntosRelevantesHtml = summary.relevantPoints.length
+      ? `<div class="section">
+          <h2>Puntos Relevantes de la Predicación</h2>
+          <ul>${summary.relevantPoints
+            .map(
+              (p) =>
+                `<li>${escapeHtml(p.texto)}${
+                  p.hora ? ` <span class="time">[${escapeHtml(p.hora)}]</span>` : ''
+                }</li>`
+            )
+            .join('')}</ul>
+        </div>`
+      : '';
+
     const notasHtml = notasResumen.trim()
       ? `<div class="section">
           <h2>Notas y Puntos Clave del Culto</h2>
@@ -198,7 +223,7 @@ export default function ResumenCultoModal({ onClose, onNotify }) {
 
     const transHtml = summary.transcripciones.length
       ? `<div class="section">
-          <h2>Extractos Transcritos por Audio (${summary.transcripciones.length})</h2>
+          <h2>Transcripción Capturada en el Culto (${summary.transcripciones.length})</h2>
           <div class="transcript-list">
             ${summary.transcripciones
               .map(
@@ -208,6 +233,8 @@ export default function ResumenCultoModal({ onClose, onNotify }) {
           </div>
         </div>`
       : '';
+
+    const combinedNotasHtml = `${puntosRelevantesHtml}${notasHtml}`;
 
     return `<!DOCTYPE html>
 <html lang="es">
@@ -262,7 +289,7 @@ export default function ResumenCultoModal({ onClose, onNotify }) {
   </div>
 
   ${mensajesHtml ? `<div class="section"><h2>Citas del Mensaje (${summary.mensajes.length})</h2>${mensajesHtml}</div>` : ''}
-  ${notasHtml}
+  ${combinedNotasHtml}
   ${transHtml}
 
   <div class="footer">
@@ -450,6 +477,37 @@ export default function ResumenCultoModal({ onClose, onNotify }) {
               )}
             </div>
           </div>
+
+          {/* Puntos Relevantes extraídos automáticamente de la transcripción */}
+          {summary.relevantPoints.length > 0 && (
+            <div className="bg-emerald-950/25 border border-emerald-500/25 rounded-xl p-4 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+                  <Sparkles size={13} /> Puntos Relevantes Detectados en el Culto ({summary.relevantPoints.length})
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const block = summary.relevantPoints.map((p) => `• ${p.texto}`).join('\n');
+                    const next = notasResumen.trim() ? `${notasResumen.trim()}\n\n${block}` : block;
+                    setNotasResumenBitacora(next);
+                    onNotify?.('Puntos relevantes agregados a Notas Clave.');
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-white text-[11px] font-bold transition"
+                >
+                  + Pasar a Notas Clave
+                </button>
+              </div>
+              <ul className="space-y-1.5 text-xs text-zinc-200 list-disc pl-4">
+                {summary.relevantPoints.map((p, idx) => (
+                  <li key={idx}>
+                    {p.texto}{' '}
+                    {p.hora && <span className="text-[10px] text-zinc-500 font-mono">[{p.hora}]</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {/* Notas clave editables */}
           <div className="space-y-1.5">

@@ -11,6 +11,7 @@ import {
   Video,
   KeyRound,
   BookOpen,
+  Play,
 } from 'lucide-react';
 
 const PRESET_SEARCHES = {
@@ -46,12 +47,12 @@ const PEXELS_KEY_STORAGE = 'vision_pexels_api_key';
 const UNSPLASH_KEY_STORAGE = 'vision_unsplash_access_key';
 
 export default function OnlineMediaModal({
-  open,
+  open = true,
   onClose,
   onImported,
-  activeFolderId,
-  folders = [],
-  onSelectFolder,
+  onUseImmediately,
+  targetCategory = 'General',
+  availableFolders = [],
   onNotify,
 }) {
   const [mediaType, setMediaType] = useState('image'); // 'image' | 'video' | 'maps'
@@ -62,7 +63,7 @@ export default function OnlineMediaModal({
   const [errorMsg, setErrorMsg] = useState('');
   const [downloadingIds, setDownloadingIds] = useState({});
   const [downloadedIds, setDownloadedIds] = useState({});
-  const [targetFolderId, setTargetFolderId] = useState(activeFolderId || '');
+  const [selectedCategory, setSelectedCategory] = useState(targetCategory || 'General');
   const [showKeySetup, setShowKeySetup] = useState(false);
   const [pexelsKey, setPexelsKey] = useState(() => {
     try { return localStorage.getItem(PEXELS_KEY_STORAGE) || ''; } catch { return ''; }
@@ -73,9 +74,9 @@ export default function OnlineMediaModal({
 
   useEffect(() => {
     if (open) {
-      setTargetFolderId(activeFolderId || '');
+      setSelectedCategory(targetCategory || 'General');
     }
-  }, [open, activeFolderId]);
+  }, [open, targetCategory]);
 
   const runSearch = async (qOverride, typeOverride, providerOverride) => {
     const q = (qOverride ?? query).trim();
@@ -132,26 +133,36 @@ export default function OnlineMediaModal({
     runSearch(query, mediaType, provider);
   };
 
-  const handleDownload = async (item) => {
+  const handleDownload = async (item, useImmediately = false) => {
     if (!item?.url || downloadingIds[item.id]) return;
     setDownloadingIds((p) => ({ ...p, [item.id]: true }));
     try {
-      const folderIdToUse = targetFolderId || null;
+      const isVideo = item.kind === 'video' || mediaType === 'video';
+      const categoryToUse = selectedCategory || (isVideo ? 'Videos en Bucle' : 'General');
       const res = await window.electronAPI?.downloadOnlineImage?.({
         url: item.url,
         title: item.title,
-        folderId: folderIdToUse,
-        kind: item.kind || (mediaType === 'video' ? 'video' : 'image'),
+        category: categoryToUse,
+        kind: isVideo ? 'video' : 'image',
+        width: item.width,
+        height: item.height,
+        source: item.source,
       });
-      if (res?.ok && res?.file) {
+      if (res?.ok && (res?.metadata || res?.entry)) {
         setDownloadedIds((p) => ({ ...p, [item.id]: true }));
-        if (onSelectFolder && folderIdToUse) onSelectFolder(folderIdToUse);
-        if (onImported) await onImported(res.file);
+        if (onImported && Array.isArray(res.metadata)) {
+          await onImported(res.metadata);
+        }
+        if (useImmediately && res.entry && onUseImmediately) {
+          onUseImmediately(res.entry);
+          onClose?.();
+          return;
+        }
         if (onNotify) {
           onNotify(
-            item.kind === 'video' || mediaType === 'video'
-              ? `Video "${res.file.name}" guardado en Multimedia.`
-              : `Imagen "${res.file.name}" guardada en Multimedia.`
+            isVideo
+              ? `Video guardado en "${categoryToUse}".`
+              : `Imagen guardada en "${categoryToUse}".`
           );
         }
       } else {
@@ -177,6 +188,7 @@ export default function OnlineMediaModal({
   };
 
   const presets = PRESET_SEARCHES[mediaType] || PRESET_SEARCHES.image;
+  const folderOptions = Array.from(new Set(['General', 'Videos en Bucle', ...availableFolders])).filter(Boolean);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
@@ -212,6 +224,7 @@ export default function OnlineMediaModal({
               {pexelsKey || unsplashKey ? 'Pexels / Unsplash Activos' : 'Conectar Pexels / Unsplash'}
             </button>
             <button
+              type="button"
               onClick={onClose}
               className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.08] transition"
             >
@@ -315,7 +328,7 @@ export default function OnlineMediaModal({
           )}
         </div>
 
-        {/* Barra de búsqueda + destino */}
+        {/* Barra de búsqueda + carpeta destino */}
         <div className="p-4 border-b border-white/[0.08] space-y-3">
           <form
             onSubmit={(e) => {
@@ -341,21 +354,18 @@ export default function OnlineMediaModal({
               />
             </div>
 
-            {folders.length > 0 && (
-              <select
-                value={targetFolderId}
-                onChange={(e) => setTargetFolderId(e.target.value)}
-                className="bg-zinc-950 border border-white/[0.1] rounded-xl px-3 py-2 text-xs text-zinc-200"
-                title="Carpeta donde se guardará"
-              >
-                <option value="">Carpeta: Biblioteca General</option>
-                {folders.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    Guardar en: {f.name}
-                  </option>
-                ))}
-              </select>
-            )}
+            <select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              className="bg-zinc-950 border border-white/[0.1] rounded-xl px-3 py-2 text-xs text-zinc-200"
+              title="Carpeta donde se guardará"
+            >
+              {folderOptions.map((folder) => (
+                <option key={folder} value={folder}>
+                  Guardar en: {folder}
+                </option>
+              ))}
+            </select>
 
             <button
               type="submit"
@@ -441,30 +451,43 @@ export default function OnlineMediaModal({
                         {it.source}
                       </span>
                     </div>
-                    <div className="p-2 flex items-center justify-between gap-2 bg-white/[0.02]">
+                    <div className="p-2 flex flex-col gap-2 bg-white/[0.02]">
                       <div className="min-w-0">
                         <div className="text-[11px] font-medium text-zinc-200 truncate">{it.title}</div>
                         <div className="text-[9px] text-zinc-500 truncate">{it.creator || 'Libre de uso'}</div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleDownload(it)}
-                        disabled={isBusy}
-                        className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[10px] font-bold transition ${
-                          isDone
-                            ? 'bg-emerald-600/25 border border-emerald-500/40 text-emerald-300'
-                            : 'bg-sky-600 hover:bg-sky-500 text-white'
-                        }`}
-                      >
-                        {isBusy ? (
-                          <Loader2 size={11} className="animate-spin" />
-                        ) : isDone ? (
-                          <Check size={11} />
-                        ) : (
-                          <Download size={11} />
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleDownload(it, false)}
+                          disabled={isBusy}
+                          className={`flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[10px] font-bold transition ${
+                            isDone
+                              ? 'bg-emerald-600/25 border border-emerald-500/40 text-emerald-300'
+                              : 'bg-sky-600 hover:bg-sky-500 text-white'
+                          }`}
+                        >
+                          {isBusy ? (
+                            <Loader2 size={11} className="animate-spin" />
+                          ) : isDone ? (
+                            <Check size={11} />
+                          ) : (
+                            <Download size={11} />
+                          )}
+                          {isDone ? 'Guardado' : 'Guardar'}
+                        </button>
+                        {onUseImmediately && (
+                          <button
+                            type="button"
+                            onClick={() => handleDownload(it, true)}
+                            disabled={isBusy}
+                            title="Descargar y proyectar de fondo ahora"
+                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[10px] font-bold bg-emerald-600/80 hover:bg-emerald-500 text-white transition disabled:opacity-50"
+                          >
+                            <Play size={10} /> Usar
+                          </button>
                         )}
-                        {isDone ? 'Guardado' : 'Descargar'}
-                      </button>
+                      </div>
                     </div>
                   </div>
                 );
