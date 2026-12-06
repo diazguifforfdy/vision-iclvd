@@ -63,7 +63,7 @@ const bibliaData = (() => {
 import { 
   Search, Music, Image, MonitorOff, Type, Settings, Play, 
   Layers, Eye, EyeOff, Moon, Zap, Volume2, Palette, BookOpen, Heart, 
-  RotateCcw, Pencil, Trash2, Plus, X, ChevronRight, ListMusic, FileText, Sliders,
+  RotateCcw, Pencil, Trash2, Plus, X, ChevronRight, List, ListMusic, FileText, Sliders,
   ListPlus, ChevronUp, ChevronDown, Megaphone, ExternalLink, QrCode, Monitor, FolderOpen,
   Languages, Upload, Sparkles, Calendar, Wifi, Star, Film, Globe, Pin, HelpCircle, Ban, Youtube, Scissors, Square
 } from 'lucide-react';

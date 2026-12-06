@@ -1,8 +1,54 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { normalizeLyricText, detectActiveStanzaIndex } from '../src/modules/asistente/autoFollowEngine.js';
 import { parseBibleCitation } from '../src/searchBible.js';
 
-describe('v1.8.0 improvements', () => {
+function walkJsxFiles(dir) {
+  let out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out = out.concat(walkJsxFiles(full));
+    else if (full.endsWith('.jsx')) out.push(full);
+  }
+  return out;
+}
+
+describe('v1.8.x improvements & JSX integrity', () => {
+  it('ensures every uppercase JSX component tag in src/**/*.jsx is imported or declared', () => {
+    const jsxFiles = walkJsxFiles(path.resolve('src'));
+    const missingByFile = [];
+
+    for (const file of jsxFiles) {
+      const src = fs.readFileSync(file, 'utf8');
+      const importBlocks = [...src.matchAll(/import\s+([\s\S]*?)\s+from\s+['"][^'"]+['"]/g)].map((m) => m[1]);
+      const declaredIdentifiers = new Set();
+
+      for (const block of importBlocks) {
+        for (const idMatch of block.matchAll(/\b([A-Z][A-Za-z0-9_]*)\b/g)) {
+          declaredIdentifiers.add(idMatch[1]);
+        }
+      }
+      for (const decl of src.matchAll(/\b(?:function|const|let|var|class)\s+([A-Z][A-Za-z0-9_]*)\b/g)) {
+        declaredIdentifiers.add(decl[1]);
+      }
+      // React globals / Fragment
+      declaredIdentifiers.add('Fragment');
+
+      // Ignore tags inside comments
+      const codeNoComments = src
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/.*$/gm, '');
+      const usedTags = [...new Set([...codeNoComments.matchAll(/<([A-Z][A-Za-z0-9_]*)\b/g)].map((m) => m[1]))];
+      const missing = usedTags.filter((tag) => !declaredIdentifiers.has(tag));
+      if (missing.length > 0) {
+        missingByFile.push({ file: path.relative(process.cwd(), file), missing });
+      }
+    }
+
+    expect(missingByFile).toEqual([]);
+  });
+
   it('strips standalone Roman numeral stanza markers and follows sung stanzas accurately', () => {
     const clean = normalizeLyricText('II\n¡Santo! ¡Santo! ¡Santo! Dios omnipotente');
     expect(clean).toBe('santo santo santo dios omnipotente');

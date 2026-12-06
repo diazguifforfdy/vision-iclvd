@@ -1,8 +1,8 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.8.0',
-  titulo: 'Vision ICLVD v1.8.0',
+  version: '1.8.1',
+  titulo: 'Vision ICLVD v1.8.1',
   subtitulo: 'Whisper IA Local Integrado (Sin Claves), Letras Más Grandes en Proyector, Pexels & Unsplash y Biblia en 2 Columnas con Cuadrícula Numérica',
   puedesHacer: [
     'Usar el Asistente de Audio con Whisper IA Local Integrado desde el primer clic (sin API keys ni depender de Web Speech) leyendo directo tu consola USB Audio CODEC o Zoom, con seguimiento automático de estrofas mejorado incluso cuando empiezan con I, II, III, IV.',
@@ -11,6 +11,7 @@ export const CURRENT_RELEASE_INFO = {
     'Navegar la Biblia en 2 columnas paralelas (Antiguo Testamento | Nuevo Testamento), filtrar libros al instante, usar la cuadrícula rápida de Capítulos/Versículos en 2 clics o saltar directo escribiendo "Juan 3:16" + Enter.',
   ],
   correcciones: [
+    'Corregido el error de renderizado ("List is not defined") al abrir la pestaña Biblia en v1.8.0.',
     'Corregido el fallo de red de Web Speech en Electron que mostraba la barra de audio activa pero nunca sugería citas ni folletos.',
     'Eliminado Pixabay y los resultados ruidosos de Flickr en la búsqueda multimedia.',
     'Corregida la detección de estrofas con números romanos (I, II, III, IV) en el piloto automático de alabanzas.',
