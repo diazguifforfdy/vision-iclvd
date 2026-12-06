@@ -14,6 +14,7 @@ const STOP_WORDS = new Set([
 export function normalizeLyricText(raw) {
   return String(raw || '')
     .replace(/\[[^\]]+\]/g, '') // Quita acordes [G], [Am7]
+    .replace(/(?:^|\n)\s*(?:i|ii|iii|iv|v|vi|vii|viii|ix|x)\s*(?=\n|$)/gi, '\n')
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -119,7 +120,7 @@ export function detectActiveStanzaIndex(recentTranscript, stanzas = [], currentI
   if (!Array.isArray(stanzas) || stanzas.length === 0) return null;
   const cleanRecent = normalizeLyricText(recentTranscript).slice(-140);
   const recentWords = significantWords(cleanRecent);
-  if (recentWords.length < 3) return null;
+  if (recentWords.length < 2) return null;
   const recentSet = new Set(recentWords.slice(-14));
 
   const recentTokens = cleanRecent.split(' ').filter(Boolean).slice(-16);
@@ -147,18 +148,18 @@ export function detectActiveStanzaIndex(recentTranscript, stanzas = [], currentI
       if (bg.length >= 6 && norm.includes(bg)) bigramHits += 1;
     }
 
-    const coverage = hits / Math.min(8, Math.max(3, words.length));
+    const coverage = hits / Math.min(8, Math.max(2, words.length));
     // Pequeño bono a la estrofa siguiente natural para evitar rebotes entre estrofas repetidas
-    const continuityBonus = i === currentIndex + 1 ? 0.12 : i === currentIndex ? 0.05 : 0;
-    const score = coverage * 0.65 + Math.min(0.45, bigramHits * 0.16) + continuityBonus;
+    const continuityBonus = i === currentIndex + 1 ? 0.14 : i === currentIndex ? 0.05 : 0;
+    const score = coverage * 0.65 + Math.min(0.48, bigramHits * 0.18) + continuityBonus;
 
-    if (hits >= 3 && score > bestScore) {
+    if (((hits >= 2 && bigramHits >= 1) || hits >= 3) && score > bestScore) {
       bestScore = score;
       bestIdx = i;
     }
   }
 
-  if (bestIdx >= 0 && bestScore >= 0.52) {
+  if (bestIdx >= 0 && bestScore >= 0.44) {
     return { index: bestIdx, confidence: Math.min(99, Math.round(bestScore * 100)) };
   }
   return null;

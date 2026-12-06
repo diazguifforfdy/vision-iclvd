@@ -179,8 +179,50 @@ export function matchLiveBibleReading(transcript, limit = 3) {
   return scored.slice(0, limit);
 }
 
+/**
+ * Parsea una cita bíblica directa escrita por el operador:
+ * Ej: "Juan 3:16", "apoc 10 7", "1 cor 13:4", "isaias 52", "sal 23 1"
+ */
+export function parseBibleCitation(query, bibliaArray = []) {
+  const clean = normalize(query);
+  if (!clean || !Array.isArray(bibliaArray) || bibliaArray.length === 0) return null;
+
+  const m = clean.match(/^(\d?\s*[a-z]+(?:\s+[a-z]+)?)\s+(\d+)(?:\s+(\d+))?$/);
+  if (!m) return null;
+
+  const rawBook = m[1].replace(/\s+/g, ' ').trim();
+  const chapterNum = Number(m[2]);
+  const verseNum = m[3] ? Number(m[3]) : 1;
+  if (!chapterNum || chapterNum < 1) return null;
+
+  // Buscar libro por coincidencia exacta, inicio de nombre o abreviatura sin número
+  let matchedBook = bibliaArray.find((b) => normalize(b.book || b.nombre) === rawBook);
+  if (!matchedBook) {
+    matchedBook = bibliaArray.find((b) => normalize(b.book || b.nombre).startsWith(rawBook));
+  }
+  if (!matchedBook && rawBook.length >= 3) {
+    matchedBook = bibliaArray.find((b) => normalize(b.book || b.nombre).includes(rawBook));
+  }
+  if (!matchedBook) return null;
+
+  const chapters = matchedBook.chapters || [];
+  const chapObj = chapters.find((c) => Number(c.chapter) === chapterNum);
+  if (!chapObj) return null;
+
+  const verses = chapObj.verses || [];
+  const clampedVerse = Math.max(1, Math.min(verses.length || 1, verseNum));
+  return {
+    book: matchedBook.book || matchedBook.nombre,
+    chapter: chapterNum,
+    verse: clampedVerse,
+    hasExplicitVerse: Boolean(m[3]),
+    text: verses[clampedVerse - 1] || '',
+  };
+}
+
 export default {
   buildBibleIndex,
   suggestBible,
   matchLiveBibleReading,
+  parseBibleCitation,
 };

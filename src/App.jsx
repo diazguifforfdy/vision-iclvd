@@ -68,7 +68,7 @@ import {
   Languages, Upload, Sparkles, Calendar, Wifi, Star, Film, Globe, Pin, HelpCircle, Ban, Youtube, Scissors, Square
 } from 'lucide-react';
 import { buildSongsIndex } from './search';
-import { buildBibleIndex, suggestBible } from './searchBible';
+import { buildBibleIndex, suggestBible, parseBibleCitation } from './searchBible';
 import { loadSongbooks } from './songbooks';
 import imagesMetadata from '../assets/images/images.json';
 import MensajesView from './modules/mensajes/MensajesView';
@@ -382,6 +382,8 @@ function Operador() {
   const [activeTab, setActiveTab] = useState('canciones');
   const [searchCanciones, setSearchCanciones] = useState('');
   const [searchBiblia, setSearchBiblia] = useState('');
+  const [bibleBookFilter, setBibleBookFilter] = useState('');
+  const [showBibleGrid, setShowBibleGrid] = useState(true);
   const [imageSearchTerm, setImageSearchTerm] = useState('');
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState('estilos');
@@ -2035,11 +2037,27 @@ function Operador() {
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" size={18} />
                 <input 
                   type="text" 
-                  placeholder="Buscar en la Biblia..."
+                  placeholder="Buscar palabra o cita rápida (ej: Juan 3:16, Apoc 10:7)..."
                   className="w-full h-9 bg-white/[0.04] border border-white/[0.08] rounded-lg pl-10 pr-10 text-sm outline-none focus:border-emerald-500/60 transition-all"
                   value={searchBiblia}
                   onChange={(e) => setSearchBiblia(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Escape') setSearchBiblia(''); }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setSearchBiblia('');
+                    } else if (e.key === 'Enter') {
+                      const hit = parseBibleCitation(searchBiblia, bibliaData);
+                      if (hit) {
+                        e.preventDefault();
+                        setSelectedBook(hit.book);
+                        setSelectedChapter(hit.chapter);
+                        setPendingVerse(hit.verse);
+                        if (hit.hasExplicitVerse && hit.text) {
+                          proyectarVersiculo(hit.book, hit.chapter, hit.verse, hit.text);
+                        }
+                        setSearchBiblia('');
+                      }
+                    }
+                  }}
                 />
                 {searchBiblia && (
                   <button onClick={() => setSearchBiblia('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white"><X size={16} /></button>
@@ -2313,12 +2331,35 @@ function Operador() {
           )}
 
           {activeTab === 'biblias' && (
-            <aside className="w-80 bg-zinc-900/30 border-r border-zinc-800 flex flex-col z-10 relative">
-              <div className="p-4 border-b border-zinc-800 flex items-center justify-between">
-                <h3 className="text-xs font-bold text-zinc-500 uppercase tracking-widest">Biblia</h3>
-                <span className="text-[10px] bg-zinc-800 px-2 py-0.5 rounded text-zinc-400">
-                  {filteredList.isSearch ? `${filteredList.items?.length || 0} resultados` : oldTestamentBooks.length + newTestamentBooks.length}
-                </span>
+            <aside className="w-[360px] shrink-0 bg-zinc-900/30 border-r border-zinc-800 flex flex-col z-10 relative">
+              <div className="p-3 border-b border-zinc-800 space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold text-zinc-500 uppercase tracking-widest">Biblia · 2 Columnas</h3>
+                  <span className="text-[10px] bg-zinc-800 px-2 py-0.5 rounded text-zinc-400">
+                    {filteredList.isSearch ? `${filteredList.items?.length || 0} resultados` : oldTestamentBooks.length + newTestamentBooks.length}
+                  </span>
+                </div>
+                {!filteredList.isSearch && (
+                  <div className="relative">
+                    <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-500" />
+                    <input
+                      type="text"
+                      value={bibleBookFilter}
+                      onChange={(e) => setBibleBookFilter(e.target.value)}
+                      placeholder="Filtrar libro (ej. Mateo, Apocalipsis)..."
+                      className="w-full h-7 bg-zinc-950/70 border border-white/[0.08] rounded-lg pl-7 pr-6 text-xs text-zinc-200 placeholder-zinc-500 outline-none focus:border-emerald-500/50"
+                    />
+                    {bibleBookFilter && (
+                      <button
+                        type="button"
+                        onClick={() => setBibleBookFilter('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white"
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
               {filteredList.isSearch ? (
                 <div className="flex-1 overflow-y-auto p-2 custom-scrollbar space-y-1">
@@ -2343,31 +2384,47 @@ function Operador() {
                   )}
                 </div>
               ) : (
-                <div className="flex-1 overflow-y-auto p-3 custom-scrollbar">
-                  <div className="text-xs font-semibold uppercase tracking-[0.3em] text-zinc-400 mb-3">Antiguo Testamento</div>
-                  <div className="space-y-1">
-                    {oldTestamentBooks.map((b, i) => (
-                      <button
-                        key={`ot-${i}`}
-                        onClick={() => { setSelectedBook(b.book); setSelectedChapter(1); setSelectedVerse(1); setSearchBiblia(''); }}
-                        className={`w-full text-left p-3 rounded-xl transition-all ${selectedBook === b.book ? 'bg-zinc-800 text-blue-300 font-semibold' : 'text-zinc-400 hover:bg-zinc-800'}`}
-                      >
-                        {b.book}
-                      </button>
-                    ))}
+                <div className="flex-1 overflow-hidden grid grid-cols-2 divide-x divide-zinc-800/80">
+                  {/* Columna 1: Antiguo Testamento */}
+                  <div className="flex flex-col min-h-0">
+                    <div className="px-2.5 py-2 text-[10px] font-bold uppercase tracking-wider text-amber-300/80 bg-white/[0.02] border-b border-zinc-800/60 shrink-0">
+                      Antiguo ({oldTestamentBooks.length})
+                    </div>
+                    <div className="flex-1 overflow-y-auto p-1.5 custom-scrollbar space-y-0.5">
+                      {oldTestamentBooks
+                        .filter((b) => !bibleBookFilter.trim() || b.book.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(bibleBookFilter.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')))
+                        .map((b, i) => (
+                          <button
+                            key={`ot-${i}`}
+                            onClick={() => { setSelectedBook(b.book); setSelectedChapter(1); setSelectedVerse(1); setSearchBiblia(''); }}
+                            className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs truncate transition-all ${selectedBook === b.book ? 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-200 font-semibold' : 'text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-200'}`}
+                            title={b.book}
+                          >
+                            {b.book}
+                          </button>
+                        ))}
+                    </div>
                   </div>
 
-                  <div className="mt-4 text-xs font-semibold uppercase tracking-[0.3em] text-zinc-400 mb-3">Nuevo Testamento</div>
-                  <div className="space-y-1">
-                    {newTestamentBooks.map((b, i) => (
-                      <button
-                        key={`nt-${i}`}
-                        onClick={() => { setSelectedBook(b.book); setSelectedChapter(1); setSelectedVerse(1); setSearchBiblia(''); }}
-                        className={`w-full text-left p-3 rounded-xl transition-all ${selectedBook === b.book ? 'bg-zinc-800 text-blue-300 font-semibold' : 'text-zinc-400 hover:bg-zinc-800'}`}
-                      >
-                        {b.book}
-                      </button>
-                    ))}
+                  {/* Columna 2: Nuevo Testamento */}
+                  <div className="flex flex-col min-h-0">
+                    <div className="px-2.5 py-2 text-[10px] font-bold uppercase tracking-wider text-sky-300/80 bg-white/[0.02] border-b border-zinc-800/60 shrink-0">
+                      Nuevo ({newTestamentBooks.length})
+                    </div>
+                    <div className="flex-1 overflow-y-auto p-1.5 custom-scrollbar space-y-0.5">
+                      {newTestamentBooks
+                        .filter((b) => !bibleBookFilter.trim() || b.book.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(bibleBookFilter.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')))
+                        .map((b, i) => (
+                          <button
+                            key={`nt-${i}`}
+                            onClick={() => { setSelectedBook(b.book); setSelectedChapter(1); setSelectedVerse(1); setSearchBiblia(''); }}
+                            className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs truncate transition-all ${selectedBook === b.book ? 'bg-sky-500/20 border border-sky-500/40 text-sky-200 font-semibold' : 'text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-200'}`}
+                            title={b.book}
+                          >
+                            {b.book}
+                          </button>
+                        ))}
+                    </div>
                   </div>
                 </div>
               )}
@@ -2538,10 +2595,10 @@ function Operador() {
                       <button
                         type="button"
                         onClick={() => setShowOnlineMediaModal(true)}
-                        title="Buscar fotos HD, mapas bíblicos y videos en Pixabay, Wikimedia y Openverse"
+                        title="Buscar fotos HD, mapas bíblicos y videos en Pexels, Unsplash y catálogo libre"
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/40 text-sky-200 text-xs font-bold transition"
                       >
-                        <Globe size={13} /> Pixabay / Fondos
+                        <Globe size={13} /> Pexels · Unsplash
                       </button>
                       <button
                         type="button"
@@ -2705,6 +2762,20 @@ function Operador() {
                         ))}
                       </select>
 
+                      {/* Toggle Cuadrícula Rápida de Capítulos y Versículos */}
+                      <button
+                        type="button"
+                        onClick={() => setShowBibleGrid((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition ${
+                          showBibleGrid
+                            ? 'bg-sky-500/20 border-sky-500/45 text-sky-200'
+                            : 'bg-white/[0.04] border-white/[0.08] text-zinc-400 hover:text-white hover:bg-white/[0.08]'
+                        }`}
+                        title="Mostrar u ocultar cuadrícula rápida de capítulos y versículos"
+                      >
+                        <List size={13} /> {showBibleGrid ? 'Ocultar Números' : 'Cap / Vers'}
+                      </button>
+
                       {/* Modo Estudio: Conexiones Biblia <-> Folletos + Bosquejo del Pastor */}
                       <button
                         type="button"
@@ -2741,6 +2812,59 @@ function Operador() {
                           {englishBibleReady ? 'EN Offline ✓' : loadingEnglishChapter ? 'Cargando EN…' : 'Cargar EN JSON'}
                         </button>
                       )}
+                    </div>
+                  )}
+                  {activeTab === 'biblias' && showBibleGrid && (
+                    <div className="mt-2 pt-2.5 border-t border-white/[0.07] grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
+                          Capítulos de {selectedBook}
+                        </div>
+                        <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto custom-scrollbar pr-1">
+                          {(bibliaData.find((b) => b.book === selectedBook)?.chapters || []).map((c) => (
+                            <button
+                              key={`cap-${c.chapter}`}
+                              type="button"
+                              onClick={() => { setSelectedChapter(Number(c.chapter)); setSelectedVerse(1); }}
+                              className={`min-w-[28px] h-6 px-1.5 rounded text-[11px] font-mono font-semibold transition ${
+                                Number(selectedChapter) === Number(c.chapter)
+                                  ? 'bg-emerald-500 text-zinc-950 font-bold'
+                                  : 'bg-white/[0.05] hover:bg-white/[0.12] text-zinc-300'
+                              }`}
+                            >
+                              {c.chapter}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
+                          Versículos (Cap. {selectedChapter}) · Clic proyecta directo
+                        </div>
+                        <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto custom-scrollbar pr-1">
+                          {currentChapterVerses.map((vText, idx) => {
+                            const vNum = idx + 1;
+                            return (
+                              <button
+                                key={`ver-${vNum}`}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedVerse(vNum);
+                                  proyectarVersiculo(selectedBook, selectedChapter, vNum, vText);
+                                }}
+                                className={`min-w-[28px] h-6 px-1.5 rounded text-[11px] font-mono font-semibold transition ${
+                                  Number(selectedVerse) === vNum
+                                    ? 'bg-sky-500 text-zinc-950 font-bold'
+                                    : 'bg-white/[0.05] hover:bg-sky-500/30 text-zinc-300'
+                                }`}
+                                title={`Proyectar ${selectedBook} ${selectedChapter}:${vNum}`}
+                              >
+                                {vNum}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
                   )}
                 </>

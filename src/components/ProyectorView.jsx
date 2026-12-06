@@ -238,7 +238,13 @@ export default function ProyectorView() {
 
       // Techo adaptativo según la altura real de la ventana y preferencia del operador
       const prefMax = Number(tamanoMaximoAuto) || 112;
-      const viewportCap = Math.max(36, Math.round(maxH * (hasBilingual ? 0.13 : 0.17)));
+      const isRefHeader =
+        /^(BIBLIA|ES\s*·\s*EN|MENSAJE|SERM[OÓ]N|PUNTO|🙏|AVISO|PETICI[OÓ]N)/i.test(String(etiquetaSeccion || '').trim()) ||
+        /\b\d+:\d+\b/.test(String(titulo || ''));
+      const viewportCap = Math.max(
+        36,
+        Math.round(maxH * (hasBilingual ? 0.13 : isRefHeader ? 0.17 : 0.21))
+      );
       const hiLimit = Math.min(prefMax, viewportCap);
 
       const applySize = (size) => {
@@ -437,33 +443,21 @@ export default function ProyectorView() {
           />
 
           <div ref={animRef}>
-            {etiquetaSeccion && (
-              <div className="mb-[1.2%]">
-                <span
-                  className="inline-block px-3.5 py-1 rounded-full bg-white/[0.08] border border-white/[0.14] text-emerald-200/85 font-semibold tracking-[0.24em] uppercase backdrop-blur-sm"
+            {(/^(BIBLIA|ES\s*·\s*EN|MENSAJE|SERM[OÓ]N|PUNTO|🙏|AVISO|PETICI[OÓ]N)/i.test(String(etiquetaSeccion || '').trim()) ||
+              /\b\d+:\d+\b/.test(String(combinedTitle || ''))) &&
+              combinedTitle && (
+                <h2
+                  className={`font-semibold opacity-70 mb-[2%] tracking-[0.22em] break-words ${
+                    mayusculas ? 'uppercase' : ''
+                  }`}
                   style={{
-                    fontSize: `${Math.max(11, Math.round(fontSizePx * 0.22))}px`,
-                    textShadow: `0 1px 8px ${shadowPrimary}`,
+                    fontSize: `${Math.max(13, Math.round(fontSizePx * 0.34))}px`,
+                    textShadow: `0 2px 14px ${shadowPrimary}`,
                   }}
                 >
-                  {etiquetaSeccion}
-                </span>
-              </div>
-            )}
-
-            {combinedTitle && (
-              <h2
-                className={`font-semibold opacity-70 mb-[2%] tracking-[0.22em] break-words ${
-                  mayusculas ? 'uppercase' : ''
-                }`}
-                style={{
-                  fontSize: `${Math.max(13, Math.round(fontSizePx * 0.34))}px`,
-                  textShadow: `0 2px 14px ${shadowPrimary}`,
-                }}
-              >
-                {combinedTitle}
-              </h2>
-            )}
+                  {combinedTitle}
+                </h2>
+              )}
 
             {/* Texto Principal (Español, acordes limpiados) */}
             <h1

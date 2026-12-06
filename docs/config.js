@@ -11,12 +11,12 @@ window.VISION_CONFIG = {
 
   // Versión de respaldo si GitHub API alcanza límite de consultas en la red del visitante
   fallbackRelease: {
-    tag: 'v1.7.0',
-    name: 'Vision ICLVD v1.7.0 — Audio Pro, Grabadora Continua, Multimedia Espiritual, Lista Drag & Drop y Editor Mejorado',
-    date: '2026-12-05',
+    tag: 'v1.8.0',
+    name: 'Vision ICLVD v1.8.0 — Whisper IA Local Integrado, Letras Más Grandes, Pexels & Unsplash y Biblia en 2 Columnas',
+    date: '2026-12-06',
     sizeMB: '150.0 MB',
     downloadUrl:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/latest/download/Vision-ICLVD-Setup-1.7.0.exe',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/latest/download/Vision-ICLVD-Setup-1.8.0.exe',
     releaseUrl:
       'https://github.com/diazguifforfdy/vision-iclvd/releases/latest',
   },

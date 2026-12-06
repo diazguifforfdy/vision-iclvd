@@ -1,15 +1,14 @@
-## Vision ICLVD v1.7.0 — Audio Pro (Lectura Bíblica en Vivo + BM25 + USB/Zoom), Grabadora Continua sin Cortes, Multimedia Espiritual, Lista Drag & Drop y Editor Mejorado
+## Vision ICLVD v1.8.0 — Whisper IA Local Integrado (Sin Claves), Letras Más Grandes, Pexels & Unsplash y Biblia en 2 Columnas
 
 ### Novedades destacadas
-- **Detector de Audio Pro más legible e inteligente:**
-  - Reconocimiento continuo en tiempo real (sin quedarse congelado esperando silencios largos) y preset 1-clic para **Whisper / Groq** directo desde tu consola **USB Audio CODEC** o **Audio de Zoom**.
-  - **Detector de Lectura Bíblica en Vivo:** reconoce el versículo exacto aunque el pastor no haya dicho la cita (ej. al leer *"Cuán hermosos son sobre los montes..."* sugiere directo **Isaías 52:7**).
-  - **Citas de Folletos ordenadas por relevancia real (`BM25`)** proyectando el párrafo completo, y nueva vista clara de **3 columnas** (*Alabanzas · Biblia · Folletos*) con botones **Abrir** y **Proyectar**.
-- **Grabadora del Culto Continua sin Cortes:**
-  - Ahora es global: puedes cambiar libremente entre Alabanzas, Biblia, Mensajes o Multimedia y la grabación **jamás se interrumpe**, con cápsula `🔴 REC` en la barra superior para cortar partes al instante.
-- **Multimedia Online 100% Espiritual:**
-  - Diccionario espiritual ampliado (*adoración, unción, paz, avivamiento, altar, gloria*), filtro anti-ruido secular y colección curada de videos reverentes en bucle (cielos, nubes, estrellas y amaneceres).
-- **Lista de Culto Amplia + Arrastrar y Soltar con el Mouse:**
-  - Aprovecha todo el alto de la columna derecha sin doble scroll, botón **`⤢ Ampliar Lista`**, numeración, indicador **En pantalla**, reordenamiento arrastrando con el mouse (`⋮⋮`) y atajo `Alt + ↑/↓`.
-- **Editor de Letras Directo a Texto + Etiquetas Elegantes de Estrofa / Coro / Puente:**
-  - Abre predeterminado en **Editar Letra / Texto** y separa automáticamente encabezados (`ESTROFA:`, `CORO:`, `PUENTE:`) para mostrarlos como una insignia pequeña y elegante sin mezclarlos con la letra gigante.
+- **Whisper IA Local Integrado (Offline · Consola USB / Zoom · Sin claves):**
+  - El asistente de audio ahora inicia directamente con **Whisper IA Integrado** dentro de Vision ICLVD, eliminando los errores de red de Web Speech en Electron y sin pedir API Keys.
+  - Descarga automática única de ~39 MB en el primer uso y queda listo para transcribir en vivo y sugerir **Alabanzas**, **Citas Bíblicas** y **Folletos del Mensaje**.
+  - **Piloto Automático de Alabanzas mejorado:** ignora numerales romanos al inicio de estrofas (`I`, `II`, `III`, `IV`) y responde con mayor precisión al cantar en vivo.
+- **Letras Más Grandes y Limpias en Proyector:**
+  - Al proyectar alabanzas, se oculta el título superior y la etiqueta superior sobre el canto para aprovechar toda la pantalla con tipografía más grande (manteniendo el título discreto en la barra inferior y conservando los encabezados en **Biblia**, **Mensajes** y **Sermón**).
+- **Pexels + Unsplash + Catálogo Limpio (sin Pixabay ni Flickr):**
+  - Integración directa con **Pexels** (Fotos y Videos HD), **Unsplash** y catálogo libre curado (`StockSnap + Rawpixel + NASA + Wikimedia`), con soporte para múltiples palabras separadas por coma (`biblia, luz`).
+- **Biblia Más Práctica en 2 Columnas + Cuadrícula Numérica:**
+  - **Antiguo Testamento | Nuevo Testamento** en 2 columnas paralelas con filtro instantáneo de libros (llega directo a *Mateo* o *Apocalipsis* sin scrollear).
+  - **Cuadrícula rápida de Capítulos y Versículos** en 2 clics y salto directo escribiendo la cita (`Juan 3:16`, `Apoc 10:7` + `Enter`).

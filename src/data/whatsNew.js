@@ -1,25 +1,23 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.7.0',
-  titulo: 'Vision ICLVD v1.7.0',
-  subtitulo: 'Audio Pro (USB/Zoom + Lectura Bíblica en Vivo + BM25), Grabación Continua sin Cortes, Multimedia Espiritual, Lista Drag & Drop y Editor de Letras Mejorado',
+  version: '1.8.0',
+  titulo: 'Vision ICLVD v1.8.0',
+  subtitulo: 'Whisper IA Local Integrado (Sin Claves), Letras Más Grandes en Proyector, Pexels & Unsplash y Biblia en 2 Columnas con Cuadrícula Numérica',
   puedesHacer: [
-    'Usar el Asistente de Audio Pro con resultados en tiempo real, detección de lectura bíblica en vivo (detecta el versículo aunque el pastor no diga la cita), citas de folletos ordenadas por relevancia real (BM25) con párrafo completo y preset 1-clic para Whisper / Groq directo desde tu consola USB o Zoom.',
-    'Navegar libremente entre Alabanzas, Biblia, Mensajes o Multimedia mientras grabas el culto: la grabadora ahora es global, nunca se corta y te muestra un control rápido 🔴 en la barra superior para dividir Alabanzas, Predicación u Oración.',
-    'Reordenar la Lista de Culto y el Plan de Servicio arrastrando con el mouse (⋮⋮) o con Alt + ↑/↓, y ampliarla a altura completa con el botón ⤢ sin doble scroll.',
-    'Buscar en Multimedia Fondos y Videos en Bucle 100% espirituales y reverentes (diccionario espiritual, filtro anti-ruido y colección curada de cielos, estrellas y amaneceres).',
-    'Agregar o editar alabanzas entrando directo a «Editar Letra / Texto» y ver las etiquetas de Estrofa / Coro / Puente separadas en una insignia pequeña y elegante tanto en cabina como en el proyector.',
+    'Usar el Asistente de Audio con Whisper IA Local Integrado desde el primer clic (sin API keys ni depender de Web Speech) leyendo directo tu consola USB Audio CODEC o Zoom, con seguimiento automático de estrofas mejorado incluso cuando empiezan con I, II, III, IV.',
+    'Proyectar alabanzas con letra más grande y limpia: quitamos el título superior y la etiqueta superior en cantos para dar máximo espacio a cada estrofa (manteniendo el título discreto en la barra inferior y conservando encabezados en Biblia, Mensajes y Sermón).',
+    'Buscar fondos HD, videos en bucle y mapas bíblicos en Pexels, Unsplash y catálogo libre limpio (StockSnap + Rawpixel), soportando palabras separadas por coma como "biblia, luz".',
+    'Navegar la Biblia en 2 columnas paralelas (Antiguo Testamento | Nuevo Testamento), filtrar libros al instante, usar la cuadrícula rápida de Capítulos/Versículos en 2 clics o saltar directo escribiendo "Juan 3:16" + Enter.',
   ],
   correcciones: [
-    'Corregido el fallo donde Web Speech se quedaba congelado en resultados parciales e ignoraba la consola USB / Zoom (ahora avisa y ofrece cambio directo a Whisper).',
-    'Corregidos los resultados desordenados en folletos de 1947 al usar el asistente de audio (ahora ordena por relevancia estadística BM25).',
-    'Corregido el corte de grabación al salir de la pestaña Consola de Servicio.',
-    'Corregidos los encabezados ESTROFA:/CORO: que quedaban dentro del texto gigante en canciones guardadas.',
+    'Corregido el fallo de red de Web Speech en Electron que mostraba la barra de audio activa pero nunca sugería citas ni folletos.',
+    'Eliminado Pixabay y los resultados ruidosos de Flickr en la búsqueda multimedia.',
+    'Corregida la detección de estrofas con números romanos (I, II, III, IV) en el piloto automático de alabanzas.',
   ],
   tenEnCuenta: [
-    'Si conectas consola por USB (ej. USB Audio CODEC) o audio de Zoom, selecciona Whisper (Groq gratuito o Whisper Local) para capturar exactamente esa entrada.',
-    'La Lista de Culto resalta automáticamente en verde el canto o cita que está En Pantalla.',
+    'Al activar por primera vez Whisper IA Local Integrado, descarga automáticamente ~39 MB del modelo y queda guardado en el equipo para uso 100% offline.',
+    'En Pexels · Unsplash puedes conectar tus claves gratuitas para resultados ilimitados o usar el catálogo libre integrado sin claves.',
   ],
 };
 

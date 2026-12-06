@@ -629,10 +629,10 @@ async function searchWikimediaCommons(query) {
 
 async function searchOpenverse(query, strictWide = false) {
   const wideParam = strictWide ? '&aspect_ratio=wide' : '';
-  const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page_size=28${wideParam}&mature=false`;
+  const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&source=stocksnap,rawpixel&page_size=28${wideParam}&mature=false`;
   const data = await fetchJsonWithTimeout(
     url,
-    { 'User-Agent': 'Vision-ICLVD/1.7 (https://github.com/diazguifforfdy/vision-iclvd)' }
+    { 'User-Agent': 'Vision-ICLVD/1.8 (https://github.com/diazguifforfdy/vision-iclvd)' }
   );
   if (!data || !Array.isArray(data.results)) return [];
   return data.results
@@ -711,70 +711,106 @@ async function searchNasaVideos(query) {
   return out;
 }
 
-async function searchPixabayImages(query, apiKey, category = 'backgrounds,nature,religion') {
+async function searchPexelsPhotos(query, apiKey) {
   const key = String(apiKey || '').trim();
   if (!key) return [];
-  const url =
-    `https://pixabay.com/api/?key=${encodeURIComponent(key)}&q=${encodeURIComponent(query)}` +
-    `&image_type=photo&orientation=horizontal&category=${encodeURIComponent(category)}&safesearch=true&per_page=24`;
-  const data = await fetchJsonWithTimeout(url, { 'User-Agent': 'Vision-ICLVD/1.7' });
-  const hits = Array.isArray(data?.hits) ? data.hits : [];
-  return hits
-    .filter((h) => h && (h.largeImageURL || h.webformatURL))
-    .map((h) => ({
-      id: `px-${h.id}`,
-      title: String(h.tags || 'Pixabay HD').split(',').slice(0, 3).join(' · ').slice(0, 80),
-      url: h.largeImageURL || h.webformatURL,
-      thumbnail: h.webformatURL || h.previewURL,
-      width: Number(h.imageWidth) || 1920,
-      height: Number(h.imageHeight) || 1080,
-      creator: h.user ? `Pixabay · ${h.user}` : 'Pixabay',
-      source: 'pixabay',
+  const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&orientation=landscape&per_page=24`;
+  const data = await fetchJsonWithTimeout(url, {
+    Authorization: key,
+    'User-Agent': 'Vision-ICLVD/1.8',
+  });
+  const photos = Array.isArray(data?.photos) ? data.photos : [];
+  return photos
+    .filter((p) => p && (p.src?.large2x || p.src?.large || p.src?.original))
+    .map((p) => ({
+      id: `pxl-${p.id}`,
+      title: String(p.alt || 'Pexels HD').slice(0, 80),
+      url: p.src.large2x || p.src.large || p.src.original,
+      thumbnail: p.src.medium || p.src.small || p.src.large,
+      width: Number(p.width) || 1920,
+      height: Number(p.height) || 1080,
+      creator: p.photographer ? `Pexels · ${p.photographer}` : 'Pexels',
+      source: 'pexels',
       kind: 'image',
     }))
     .filter(isSpiritualSafeItem);
 }
 
-async function searchPixabayVideos(query, apiKey) {
+async function searchPexelsVideos(query, apiKey) {
   const key = String(apiKey || '').trim();
   if (!key) return [];
-  const url =
-    `https://pixabay.com/api/videos/?key=${encodeURIComponent(key)}&q=${encodeURIComponent(query)}` +
-    `&category=backgrounds,nature,places&safesearch=true&per_page=20`;
-  const data = await fetchJsonWithTimeout(url, { 'User-Agent': 'Vision-ICLVD/1.7' });
-  const hits = Array.isArray(data?.hits) ? data.hits : [];
-  return hits
-    .map((h) => {
-      const vid = h?.videos?.medium || h?.videos?.small || h?.videos?.large;
-      if (!vid || !vid.url) return null;
+  const url = `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&orientation=landscape&per_page=18`;
+  const data = await fetchJsonWithTimeout(url, {
+    Authorization: key,
+    'User-Agent': 'Vision-ICLVD/1.8',
+  });
+  const videos = Array.isArray(data?.videos) ? data.videos : [];
+  return videos
+    .map((v) => {
+      const files = Array.isArray(v?.video_files) ? v.video_files : [];
+      const best =
+        files.find((f) => f.quality === 'hd' && (f.width || 0) >= 1280) ||
+        files.find((f) => f.quality === 'hd') ||
+        files[0];
+      if (!best || !best.link) return null;
       return {
-        id: `pxv-${h.id}`,
-        title: String(h.tags || 'Video Pixabay').split(',').slice(0, 3).join(' · ').slice(0, 80),
-        url: vid.url,
-        thumbnail: vid.thumbnail || `https://i.vimeocdn.com/video/${h.picture_id}_640x360.jpg`,
-        width: Number(vid.width) || 1280,
-        height: Number(vid.height) || 720,
-        duration: Number(h.duration) || 0,
-        creator: h.user ? `Pixabay Video · ${h.user}` : 'Pixabay Video',
-        source: 'pixabay-video',
+        id: `pxlv-${v.id}`,
+        title: String(v.url || 'Video Pexels').split('/').filter(Boolean).pop()?.replace(/[-0-9]+/g, ' ').trim() || 'Video HD Pexels',
+        url: best.link,
+        thumbnail: v.image || '',
+        width: Number(best.width) || 1280,
+        height: Number(best.height) || 720,
+        duration: Number(v.duration) || 0,
+        creator: v.user?.name ? `Pexels Video · ${v.user.name}` : 'Pexels Video',
+        source: 'pexels-video',
         kind: 'video',
       };
     })
     .filter((it) => it && isSpiritualSafeItem(it));
 }
 
-// Búsqueda resiliente de fondos panorámicos HD y videos en bucle 100% espirituales/reverentes
+async function searchUnsplashPhotos(query, apiKey) {
+  const key = String(apiKey || '').trim();
+  if (!key) return [];
+  const url = `https://api.unsplash.com/search/photos?query=${encodeURIComponent(query)}&orientation=landscape&per_page=24&content_filter=high`;
+  const data = await fetchJsonWithTimeout(url, {
+    Authorization: `Client-ID ${key}`,
+    'Accept-Version': 'v1',
+    'User-Agent': 'Vision-ICLVD/1.8',
+  });
+  const results = Array.isArray(data?.results) ? data.results : [];
+  return results
+    .filter((r) => r && (r.urls?.regular || r.urls?.full))
+    .map((r) => ({
+      id: `uns-${r.id}`,
+      title: String(r.alt_description || r.description || 'Unsplash HD').slice(0, 80),
+      url: r.urls.regular || r.urls.full,
+      thumbnail: r.urls.small || r.urls.thumb || r.urls.regular,
+      width: Number(r.width) || 1920,
+      height: Number(r.height) || 1080,
+      creator: r.user?.name ? `Unsplash · ${r.user.name}` : 'Unsplash',
+      source: 'unsplash',
+      kind: 'image',
+    }))
+    .filter(isSpiritualSafeItem);
+}
+
+// Búsqueda resiliente de fondos panorámicos HD y videos en bucle (Pexels, Unsplash y catálogo limpio)
 ipcMain.handle('images/search-online', async (_event, rawPayload) => {
   const isObj = rawPayload && typeof rawPayload === 'object';
   const original = String(isObj ? rawPayload.query : rawPayload || '').trim();
   const mediaType = isObj && rawPayload.type === 'video' ? 'video' : 'image';
-  const pixabayKey = isObj ? String(rawPayload.pixabayKey || process.env.PIXABAY_API_KEY || '').trim() : String(process.env.PIXABAY_API_KEY || '').trim();
+  const provider = isObj ? String(rawPayload.provider || 'all') : 'all';
+  const pexelsKey = isObj ? String(rawPayload.pexelsKey || process.env.PEXELS_API_KEY || '').trim() : String(process.env.PEXELS_API_KEY || '').trim();
+  const unsplashKey = isObj ? String(rawPayload.unsplashKey || process.env.UNSPLASH_ACCESS_KEY || '').trim() : String(process.env.UNSPLASH_ACCESS_KEY || '').trim();
 
   if (!original) return { items: [] };
 
-  const normalized = normalizeOnlineQuery(original);
+  // Soporta términos separados por coma como "biblia, luz"
+  const commaParts = original.split(',').map((s) => s.trim()).filter(Boolean);
+  const normalized = normalizeOnlineQuery(commaParts.join(' '));
   const words = normalized.split(/\s+/).filter((w) => w.length > 2);
-  const shortQuery = words.slice(0, 2).join(' ') || normalized;
+  const shortQuery = words.slice(0, 3).join(' ') || normalized;
   const primaryWord = words[0] || 'sky';
 
   const seen = new Set();
@@ -790,68 +826,73 @@ ipcMain.handle('images/search-online', async (_event, rawPayload) => {
 
   try {
     if (mediaType === 'video') {
-      const [pxVids, nasaVids] = await Promise.all([
-        pixabayKey ? searchPixabayVideos(shortQuery, pixabayKey) : Promise.resolve([]),
+      const [pxlVids, nasaVids] = await Promise.all([
+        pexelsKey ? searchPexelsVideos(shortQuery, pexelsKey) : Promise.resolve([]),
         searchNasaVideos(shortQuery),
       ]);
-      appendUnique(pxVids);
+      appendUnique(pxlVids);
       appendUnique(nasaVids);
-      if (collected.length < 4 && primaryWord !== shortQuery && pixabayKey) {
-        const px2 = await searchPixabayVideos(primaryWord, pixabayKey);
-        appendUnique(px2);
+      if (collected.length < 4 && primaryWord !== shortQuery && pexelsKey) {
+        appendUnique(await searchPexelsVideos(primaryWord, pexelsKey));
       }
-      // Siempre incluir videos curados espirituales que coincidan o como respaldo reverente
       const qLower = `${original} ${normalized}`.toLowerCase();
       const matchingCurated = CURATED_SPIRITUAL_VIDEOS.filter((v) =>
-        qLower.split(/\s+/).some((tok) => tok.length >= 3 && v.tags.includes(tok))
+        qLower.split(/[\s,]+/).some((tok) => tok.length >= 3 && v.tags.includes(tok))
       );
       appendUnique(matchingCurated.length ? matchingCurated : CURATED_SPIRITUAL_VIDEOS);
       return {
         items: collected.slice(0, 24),
-        pixabayActive: Boolean(pixabayKey),
+        pexelsActive: Boolean(pexelsKey),
+        unsplashActive: Boolean(unsplashKey),
       };
     }
 
-    // Modo imágenes: Pixabay (categoría espiritual/naturaleza) + Openverse + Wikimedia (priorizando mapas/lugares)
     const isBiblicalMapQuery = /\b(map|israel|jerusalem|tabernacle|temple|exodus|paul|galilee|sinai|scroll)\b/i.test(normalized);
-    const [px1, ov1, wiki1] = await Promise.all([
-      pixabayKey ? searchPixabayImages(shortQuery, pixabayKey, isBiblicalMapQuery ? 'religion,places,backgrounds' : 'backgrounds,nature,religion') : Promise.resolve([]),
-      searchOpenverse(shortQuery, !isBiblicalMapQuery),
+    const usePexels = Boolean(pexelsKey) && (provider === 'all' || provider === 'pexels');
+    const useUnsplash = Boolean(unsplashKey) && (provider === 'all' || provider === 'unsplash');
+    const useFreeStock = provider === 'all' || provider === 'free' || (!usePexels && !useUnsplash);
+
+    const [pxl1, uns1, ov1, wiki1] = await Promise.all([
+      usePexels ? searchPexelsPhotos(shortQuery, pexelsKey) : Promise.resolve([]),
+      useUnsplash ? searchUnsplashPhotos(shortQuery, unsplashKey) : Promise.resolve([]),
+      useFreeStock ? searchOpenverse(shortQuery, !isBiblicalMapQuery) : Promise.resolve([]),
       isBiblicalMapQuery ? searchWikimediaCommons(shortQuery) : Promise.resolve([]),
     ]);
-    appendUnique(px1);
+    appendUnique(pxl1);
+    appendUnique(uns1);
     appendUnique(ov1);
     appendUnique(wiki1);
 
-    // Intento 2: si hubo pocos resultados, ampliar con palabra clave principal
     if (collected.length < 6 && primaryWord !== shortQuery) {
-      const [px2, ov2, wiki2] = await Promise.all([
-        pixabayKey ? searchPixabayImages(primaryWord, pixabayKey) : Promise.resolve([]),
-        searchOpenverse(primaryWord, false),
-        searchWikimediaCommons(primaryWord),
+      const [pxl2, uns2, ov2, wiki2] = await Promise.all([
+        usePexels ? searchPexelsPhotos(primaryWord, pexelsKey) : Promise.resolve([]),
+        useUnsplash ? searchUnsplashPhotos(primaryWord, unsplashKey) : Promise.resolve([]),
+        useFreeStock ? searchOpenverse(primaryWord, false) : Promise.resolve([]),
+        isBiblicalMapQuery ? searchWikimediaCommons(primaryWord) : Promise.resolve([]),
       ]);
-      appendUnique(px2);
+      appendUnique(pxl2);
+      appendUnique(uns2);
       appendUnique(ov2);
       appendUnique(wiki2);
     }
 
-    // Intento 3: NASA Images (cielos, estrellas, creación)
     if (collected.length < 6) {
-      const nasa = await searchNasaImages(shortQuery);
-      appendUnique(nasa);
+      appendUnique(await searchNasaImages(shortQuery));
     }
 
-    // Intento 4: Respaldo panorámico reverente si no hubo resultados
     if (collected.length === 0) {
-      const fallback = await searchOpenverse('sunset sky clouds landscape', true);
-      appendUnique(fallback);
+      appendUnique(await searchOpenverse('sunset sky clouds landscape', true));
     }
 
     if (collected.length === 0) {
       return { items: [], error: 'No se pudo conectar al catálogo de imágenes. Verifica tu conexión a Internet.' };
     }
-    return { items: collected.slice(0, 24), pixabayActive: Boolean(pixabayKey) };
-  } catch (err) {
+    return {
+      items: collected.slice(0, 24),
+      pexelsActive: Boolean(pexelsKey),
+      unsplashActive: Boolean(unsplashKey),
+    };
+  } catch {
     return { items: [], error: 'Sin conexión a internet o servicio de imágenes no disponible.' };
   }
 });

@@ -164,16 +164,13 @@ export default function PanelServicio({
               )}
               {!isBlackout && showText && (
                 <div className={`relative z-10 w-full break-words px-2 ${textAlignClass}`}>
-                  {etiquetaSeccion && (
-                    <div className="inline-block px-2 py-0.5 mb-1 rounded-full bg-white/10 border border-white/15 text-[8px] font-semibold uppercase tracking-[0.18em] text-emerald-200/90">
-                      {etiquetaSeccion}
-                    </div>
-                  )}
-                  {combinedTitle && (
-                    <div className="text-[9px] opacity-65 mb-1 uppercase tracking-[0.2em] text-white break-words">
-                      {combinedTitle}
-                    </div>
-                  )}
+                  {(/^(BIBLIA|ES\s*·\s*EN|MENSAJE|SERM[OÓ]N|PUNTO|🙏|AVISO|PETICI[OÓ]N)/i.test(String(etiquetaSeccion || '').trim()) ||
+                    /\b\d+:\d+\b/.test(String(combinedTitle || ''))) &&
+                    combinedTitle && (
+                      <div className="text-[9px] opacity-65 mb-1 uppercase tracking-[0.2em] text-white break-words">
+                        {combinedTitle}
+                      </div>
+                    )}
                   <div className={`text-xs md:text-sm leading-snug font-extrabold text-white drop-shadow break-words line-clamp-4 ${mayusculas ? 'uppercase' : ''}`}>
                     {textoLimpio}
                   </div>

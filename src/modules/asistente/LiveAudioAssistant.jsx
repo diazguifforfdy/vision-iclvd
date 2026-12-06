@@ -70,7 +70,9 @@ export default function LiveAudioAssistant({
 
   // Fuente de audio y motor de transcripción
   const [sourceMode, setSourceMode] = useState(savedCfg.sourceMode || 'mic'); // 'system' | 'mic'
-  const [sttMode, setSttMode] = useState(savedCfg.sttMode || 'webspeech'); // 'webspeech' | 'whisper'
+  const [sttMode, setSttMode] = useState(savedCfg.sttMode === 'whisper' ? 'whisper' : 'local-ia'); // 'local-ia' | 'whisper' | 'webspeech'
+  const [localModelProgress, setLocalModelProgress] = useState(null); // { pct, file } | null
+  const [localModelReady, setLocalModelReady] = useState(false);
   const [whisperPreset, setWhisperPreset] = useState(savedCfg.whisperPreset || 'groq');
   const [whisperEndpoint, setWhisperEndpoint] = useState(
     savedCfg.whisperEndpoint || WHISPER_PRESETS.groq.endpoint
@@ -104,6 +106,9 @@ export default function LiveAudioAssistant({
   const speechRef = useRef(null);
   const recorderTimerRef = useRef(null);
   const activeRecorderRef = useRef(null);
+  const localWorkerRef = useRef(null);
+  const localPendingRef = useRef(new Map());
+  const localBusyRef = useRef(false);
   const peakEnergyRef = useRef(0);
   const listeningRef = useRef(false);
   const lastQueryRef = useRef('');
@@ -293,12 +298,86 @@ export default function LiveAudioAssistant({
 
   useEffect(() => stopListening, [stopListening]);
 
-  // Inicia el ciclo de chunks para Whisper (Local Offline o Groq/OpenAI leyendo directo USB Audio CODEC / Zoom)
-  const startWhisperLoop = useCallback((audioStream) => {
+  const ensureLocalWorker = useCallback(() => {
+    if (localWorkerRef.current) return localWorkerRef.current;
+    const worker = new Worker(new URL('./localWhisperWorker.js', import.meta.url), { type: 'module' });
+    worker.onmessage = (event) => {
+      const msg = event.data || {};
+      if (msg.type === 'progress' && msg.progress) {
+        const p = msg.progress;
+        if (p.status === 'progress' && typeof p.progress === 'number') {
+          setLocalModelProgress({ pct: Math.round(p.progress), file: p.file || 'modelo Whisper' });
+          setStatusText(`Descargando IA local (${Math.round(p.progress)}%)...`);
+        } else if (p.status === 'ready') {
+          setLocalModelProgress(null);
+          setLocalModelReady(true);
+        }
+      } else if (msg.type === 'status' && msg.status === 'ready') {
+        setLocalModelProgress(null);
+        setLocalModelReady(true);
+        if (listeningRef.current) setStatusText('Escuchando con Whisper IA Local');
+      } else if (msg.type === 'result' && msg.id) {
+        const resolver = localPendingRef.current.get(msg.id);
+        if (resolver) {
+          localPendingRef.current.delete(msg.id);
+          resolver.resolve(msg.text || '');
+        }
+      } else if (msg.type === 'error') {
+        if (msg.id && localPendingRef.current.has(msg.id)) {
+          const resolver = localPendingRef.current.get(msg.id);
+          localPendingRef.current.delete(msg.id);
+          resolver.reject(new Error(msg.error || 'Error Whisper IA local'));
+        } else if (msg.error) {
+          setStatusText(msg.error);
+        }
+      }
+    };
+    localWorkerRef.current = worker;
+    return worker;
+  }, []);
+
+  const transcribeBlobLocally = useCallback(async (blob, lang) => {
+    const arrayBuf = await blob.arrayBuffer();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const tempCtx = new AudioCtx();
+    let pcm;
+    try {
+      const decoded = await tempCtx.decodeAudioData(arrayBuf.slice(0));
+      const targetRate = 16000;
+      const length = Math.max(1, Math.ceil(decoded.duration * targetRate));
+      const offlineCtx = new OfflineAudioContext(1, length, targetRate);
+      const src = offlineCtx.createBufferSource();
+      src.buffer = decoded;
+      src.connect(offlineCtx.destination);
+      src.start(0);
+      const rendered = await offlineCtx.startRendering();
+      pcm = rendered.getChannelData(0).slice();
+    } finally {
+      try { await tempCtx.close(); } catch { /* ignore */ }
+    }
+
+    const worker = ensureLocalWorker();
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    return new Promise((resolve, reject) => {
+      localPendingRef.current.set(id, { resolve, reject });
+      worker.postMessage({ type: 'transcribe', id, audio: pcm, language: lang }, [pcm.buffer]);
+    });
+  }, [ensureLocalWorker]);
+
+  // Inicia el ciclo de chunks para Whisper (IA Local Offline o Groq/OpenAI leyendo directo USB Audio CODEC / Zoom)
+  const startWhisperLoop = useCallback((audioStream, activeSttMode = sttMode) => {
     if (!window.MediaRecorder) {
       setStatusText('MediaRecorder no soportado');
       return;
     }
+    if (activeSttMode === 'local-ia') {
+      const worker = ensureLocalWorker();
+      if (!localModelReady) {
+        setStatusText('Preparando Whisper IA local (primera vez ~39 MB)...');
+        worker.postMessage({ type: 'warmup' });
+      }
+    }
+
     const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
       ? 'audio/webm;codecs=opus'
       : 'audio/webm';
@@ -324,6 +403,23 @@ export default function LiveAudioAssistant({
 
         try {
           const blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' });
+
+          if (activeSttMode === 'local-ia') {
+            if (localBusyRef.current) return;
+            localBusyRef.current = true;
+            try {
+              const chunk = String(await transcribeBlobLocally(blob, language) || '').trim();
+              if (chunk) {
+                setTranscript((prev) => `${prev} ${chunk}`.trim().slice(-1800));
+                if (onTranscriptChunk) onTranscriptChunk(chunk);
+              }
+              setStatusText('Escuchando y analizando (IA Local)');
+            } finally {
+              localBusyRef.current = false;
+            }
+            return;
+          }
+
           const ab = await blob.arrayBuffer();
           const audioBytes = new Uint8Array(ab);
 
@@ -345,8 +441,8 @@ export default function LiveAudioAssistant({
               setStatusText(res.error);
             }
           }
-        } catch {
-          setStatusText('Sin conexión a servidor Whisper');
+        } catch (err) {
+          setStatusText(err?.message || 'Error al procesar audio');
         }
       };
 
@@ -355,7 +451,7 @@ export default function LiveAudioAssistant({
         if (mr.state === 'recording') {
           try { mr.stop(); } catch { /* ignore */ }
         }
-      }, 3800);
+      }, 3600);
     };
 
     recordChunk();
@@ -466,9 +562,12 @@ export default function LiveAudioAssistant({
       };
       rafRef.current = requestAnimationFrame(tick);
 
-      if (sttMode === 'whisper') {
-        setStatusText(sourceMode === 'system' ? 'Escuchando PC / Zoom (Whisper)' : 'Escuchando consola/mic (Whisper)');
-        startWhisperLoop(rawStream);
+      if (sttMode === 'local-ia') {
+        setStatusText(sourceMode === 'system' ? 'Escuchando PC / Zoom (IA Local)' : 'Escuchando consola/mic (IA Local)');
+        startWhisperLoop(rawStream, 'local-ia');
+      } else if (sttMode === 'whisper') {
+        setStatusText(sourceMode === 'system' ? 'Escuchando PC / Zoom (Whisper Cloud)' : 'Escuchando consola/mic (Whisper Cloud)');
+        startWhisperLoop(rawStream, 'whisper');
       } else {
         setStatusText(sourceMode === 'system' ? 'Audio conectado (Web Speech)' : 'Escuchando Micrófono (Web Speech)');
         startWebSpeech();
@@ -666,10 +765,11 @@ export default function LiveAudioAssistant({
                 value={sttMode}
                 onChange={(e) => setSttMode(e.target.value)}
                 disabled={listening}
-                className="bg-zinc-900 border border-white/10 rounded-lg px-2 py-1 text-zinc-200"
+                className="bg-zinc-900 border border-emerald-500/30 rounded-lg px-2 py-1 text-emerald-200 font-semibold"
               >
-                <option value="webspeech">Web Speech (Online · Mic predeterminado)</option>
-                <option value="whisper">Whisper (Lee Consola USB y Zoom directo)</option>
+                <option value="local-ia">Whisper IA Integrado (Offline · USB / Zoom · Sin claves)</option>
+                <option value="whisper">Whisper Cloud (Groq / OpenAI con API Key)</option>
+                <option value="webspeech">Web Speech (Navegador · Solo Mic predeterminado)</option>
               </select>
             </label>
 
@@ -687,19 +787,39 @@ export default function LiveAudioAssistant({
             </label>
           </div>
 
+          {sttMode === 'local-ia' && (
+            <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-200">
+              <span>
+                <strong>IA Local Integrada:</strong> Lee directamente tu consola <strong>USB Audio CODEC</strong> o <strong>Zoom</strong> sin claves ni suscripciones.
+                {localModelReady ? ' Modelo cargado y listo.' : ' La primera vez descarga ~39 MB y queda guardado para uso offline.'}
+              </span>
+              {localModelProgress && (
+                <div className="flex items-center gap-2 min-w-[180px]">
+                  <div className="flex-1 h-2 bg-zinc-900 rounded-full overflow-hidden border border-emerald-500/30">
+                    <div
+                      className="h-full bg-emerald-400 transition-all"
+                      style={{ width: `${Math.min(100, Math.max(4, localModelProgress.pct || 0))}%` }}
+                    />
+                  </div>
+                  <span className="font-mono text-[10px] text-emerald-300">{localModelProgress.pct}%</span>
+                </div>
+              )}
+            </div>
+          )}
+
           {usingCustomUsbOrSystemWithWebSpeech && (
             <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-200">
               <span className="flex items-center gap-1.5">
                 <AlertCircle size={14} className="text-amber-400 shrink-0" />
-                <strong>Nota:</strong> Web Speech siempre escucha el micrófono predeterminado de Windows e ignora tu consola USB o Zoom. Para leer directo tu consola USB o Zoom con alta precisión, usa <strong>Whisper</strong>.
+                <strong>Nota:</strong> Web Speech en Electron suele fallar sin clave de Google Speech e ignora tu consola USB o Zoom. Usa <strong>Whisper IA Integrado</strong>.
               </span>
               <button
                 type="button"
                 disabled={listening}
-                onClick={() => { setSttMode('whisper'); applyWhisperPreset('groq'); }}
-                className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold transition disabled:opacity-40"
+                onClick={() => setSttMode('local-ia')}
+                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition disabled:opacity-40"
               >
-                Cambiar a Whisper (USB / Zoom)
+                Usar Whisper IA Integrado
               </button>
             </div>
           )}
