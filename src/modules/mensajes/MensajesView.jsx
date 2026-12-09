@@ -42,7 +42,7 @@ function obtenerFragmentos(texto, max = 300) {
   return frags.length > 1 ? frags : [t];
 }
 
-export default function MensajesView({ listWidth = 400, onListSplitterDown }) {
+export default function MensajesView({ listWidth = 400, onListSplitterDown, externalTarget = null }) {
   const enviarTexto = useStore((s) => s.enviarTexto);
   const agregarAListaCulto = useStore((s) => s.agregarAListaCulto);
   const api = window.electronAPI?.mensajes;
@@ -123,18 +123,29 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown }) {
     cargarLista();
   }, [cargarLista]);
 
-  const abrirMensaje = (mensajeId, parrafoNumero) => {
+  const abrirMensaje = useCallback((mensajeId, parrafoNumero) => {
     if (!api) return;
     api.contenido(mensajeId)
       .then((d) => {
         if (d && !d.error) {
           setAbierto(d);
-          setParrafoActivoNumero(null);
+          setParrafoActivoNumero(parrafoNumero != null ? String(parrafoNumero) : null);
           setParrafoObjetivo(parrafoNumero != null ? parrafoNumero : null);
         }
       })
       .catch(() => {});
-  };
+  }, [api]);
+
+  // Direccionamiento directo desde Copiloto IA hacia un folleto/párrafo o búsqueda de tema
+  useEffect(() => {
+    if (!externalTarget) return;
+    if (externalTarget.mensajeId) {
+      abrirMensaje(externalTarget.mensajeId, externalTarget.numero);
+    } else if (externalTarget.query) {
+      setAbierto(null);
+      setTermino(String(externalTarget.query));
+    }
+  }, [externalTarget, abrirMensaje]);
 
   // Fuentes disponibles (a partir de la lista cargada)
   const fuentes = useMemo(() => {

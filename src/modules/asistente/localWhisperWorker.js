@@ -59,8 +59,9 @@ self.onmessage = async (event) => {
       const result = await transcriber(pcm, {
         language: language === 'en' ? 'english' : 'spanish',
         task: 'transcribe',
-        chunk_length_s: 20,
-        stride_length_s: 3,
+        chunk_length_s: 15,
+        stride_length_s: 2,
+        return_timestamps: false,
       });
 
       const text = String(result?.text || '')

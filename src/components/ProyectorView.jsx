@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useLayoutEffect, useMemo } from 're
 import { useStore, PROJECTOR_SYNC_KEYS } from '../store';
 import BackgroundMediaLayer from './BackgroundMediaLayer';
 import { stripChords } from '../utils/chords';
+import { buildWordByWordPairs } from '../modules/biblia/bilingualBible';
 
 export const PROJECTOR_BROADCAST_CHANNEL = 'vision-iclvd-projector-v1';
 
@@ -73,6 +74,7 @@ export default function ProyectorView() {
     ambientePreset,
     transicion,
     mostrarBarraInferior,
+    bilingualModeType,
     isBlackout,
     showText,
     fuente,
@@ -474,48 +476,94 @@ export default function ProyectorView() {
                 </h2>
               )}
 
-            {/* Texto Principal (Español, acordes limpiados) */}
-            <h1
-              ref={textRef}
-              style={{
-                fontSize: `${fontSizePx}px`,
-                lineHeight: hasBilingual ? Math.max(1.12, lineH) : lineH,
-                fontWeight: negrita ? 800 : 700,
-                textShadow: computedTextShadow,
-                WebkitTextStroke: strokeWidth > 0 ? `${strokeWidth}px ${strokeColor}` : undefined,
-              }}
-              className={`tracking-tight whitespace-pre-line break-words ${
-                mayusculas ? 'uppercase' : ''
-              }`}
-            >
-              {textoLimpio}
-            </h1>
-
-            {/* Texto Secundario Bilingüe (Inglés debajo) */}
-            {hasBilingual && (
-              <div className="mt-[2.4%]">
-                <div
-                  className={`w-20 h-px bg-gradient-to-r from-transparent via-emerald-300/45 to-transparent mb-[2%] ${
-                    textAlign === 'left' ? 'mr-auto' : textAlign === 'right' ? 'ml-auto' : 'mx-auto'
-                  }`}
-                />
-                <p
-                  ref={subTextRef}
-                  style={{
-                    fontSize: `${secondaryFontPx}px`,
-                    lineHeight: Math.max(1.18, lineH + 0.06),
-                    fontWeight: 500,
-                    textShadow: computedTextShadow,
-                    WebkitTextStroke:
-                      strokeWidth > 0
-                        ? `${Math.max(0.5, strokeWidth * 0.6)}px ${strokeColor}`
-                        : undefined,
-                  }}
-                  className="text-white/80 italic tracking-normal whitespace-pre-line break-words"
-                >
-                  {textoSecundarioLimpio}
-                </p>
+            {hasBilingual && bilingualModeType === 'palabra' ? (
+              <div
+                ref={textRef}
+                style={{
+                  fontSize: `${fontSizePx}px`,
+                  textShadow: computedTextShadow,
+                }}
+                className={`flex flex-wrap gap-x-[0.5em] gap-y-[0.38em] ${
+                  textAlign === 'left'
+                    ? 'justify-start'
+                    : textAlign === 'right'
+                    ? 'justify-end'
+                    : 'justify-center'
+                }`}
+              >
+                {buildWordByWordPairs(textoLimpio, textoSecundarioLimpio).map((pair, idx) => (
+                  <span key={idx} className="inline-flex flex-col items-center leading-tight">
+                    <span
+                      style={{
+                        fontFamily: fuente,
+                        fontWeight: negrita ? 800 : 700,
+                        WebkitTextStroke: strokeWidth > 0 ? `${strokeWidth}px ${strokeColor}` : undefined,
+                      }}
+                      className="uppercase tracking-tight"
+                    >
+                      {pair.es}
+                    </span>
+                    {pair.en && (
+                      <span
+                        style={{
+                          fontFamily: "'Georgia', 'Cambria', 'Times New Roman', serif",
+                          fontSize: `${Math.max(12, Math.round(fontSizePx * 0.48))}px`,
+                          fontWeight: 600,
+                        }}
+                        className="uppercase tracking-[0.08em] text-emerald-200/85 mt-[0.12em]"
+                      >
+                        {pair.en}
+                      </span>
+                    )}
+                  </span>
+                ))}
               </div>
+            ) : (
+              <>
+                {/* Texto Principal (Español, acordes limpiados) */}
+                <h1
+                  ref={textRef}
+                  style={{
+                    fontSize: `${fontSizePx}px`,
+                    lineHeight: hasBilingual ? Math.max(1.12, lineH) : lineH,
+                    fontWeight: negrita ? 800 : 700,
+                    textShadow: computedTextShadow,
+                    WebkitTextStroke: strokeWidth > 0 ? `${strokeWidth}px ${strokeColor}` : undefined,
+                  }}
+                  className={`tracking-tight whitespace-pre-line break-words ${
+                    mayusculas ? 'uppercase' : ''
+                  }`}
+                >
+                  {textoLimpio}
+                </h1>
+
+                {/* Texto Secundario Bilingüe (Inglés debajo) */}
+                {hasBilingual && (
+                  <div className="mt-[2.4%]">
+                    <div
+                      className={`w-20 h-px bg-gradient-to-r from-transparent via-emerald-300/45 to-transparent mb-[2%] ${
+                        textAlign === 'left' ? 'mr-auto' : textAlign === 'right' ? 'ml-auto' : 'mx-auto'
+                      }`}
+                    />
+                    <p
+                      ref={subTextRef}
+                      style={{
+                        fontSize: `${secondaryFontPx}px`,
+                        lineHeight: Math.max(1.18, lineH + 0.06),
+                        fontWeight: 500,
+                        textShadow: computedTextShadow,
+                        WebkitTextStroke:
+                          strokeWidth > 0
+                            ? `${Math.max(0.5, strokeWidth * 0.6)}px ${strokeColor}`
+                            : undefined,
+                      }}
+                      className="text-white/80 italic tracking-normal whitespace-pre-line break-words"
+                    >
+                      {textoSecundarioLimpio}
+                    </p>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>

@@ -128,6 +128,37 @@ function splitSectionHeaderFromBlock(blockText, fallbackIndex) {
 }
 
 /**
+ * Divide estrofas largas (>2 versos) en bloques legibles de 2 versos respetando los saltos naturales.
+ * No modifica el texto original almacenado; solo actúa en la capa de presentación/proyección.
+ */
+export function splitStanzasToTwoLines(stanzas = [], maxLines = 2) {
+  if (!Array.isArray(stanzas) || stanzas.length === 0) return [];
+  const out = [];
+  for (const st of stanzas) {
+    const baseTipo = String(st?.tipo || 'Estrofa').trim();
+    const rawText = String(st?.texto || '').trim();
+    if (!rawText) continue;
+    const lines = rawText
+      .split('\n')
+      .map((l) => l.trimEnd())
+      .filter((l) => l.trim().length > 0);
+    if (lines.length <= maxLines) {
+      out.push({ tipo: baseTipo, texto: lines.join('\n') });
+      continue;
+    }
+    const totalParts = Math.ceil(lines.length / maxLines);
+    for (let i = 0, part = 1; i < lines.length; i += maxLines, part += 1) {
+      const chunk = lines.slice(i, i + maxLines).join('\n');
+      out.push({
+        tipo: totalParts > 1 ? `${baseTipo} (${part}/${totalParts})` : baseTipo,
+        texto: chunk,
+      });
+    }
+  }
+  return out;
+}
+
+/**
  * Convierte texto de letra (con o sin encabezados ESTROFA:, CORO:, PUENTE:)
  * en un arreglo limpio de [{ tipo, texto }] donde el encabezado nunca queda mezclado en la letra.
  */
@@ -158,7 +189,7 @@ export function parseLyricsToStanzas(rawLyrics = '') {
       out.push({ tipo: `Estrofa ${verseCounter}`, texto: block });
     }
   }
-  return out;
+  return splitStanzasToTwoLines(out, 2);
 }
 
 // Extrae las estrofas de una canción (array de textos limpios, sin encabezados ESTROFA:/CORO:)
@@ -196,7 +227,7 @@ export function extraerEstrofasDetalladas(s) {
       }
       out.push({ tipo: finalTipo, texto: split.texto });
     });
-    if (out.length > 0) return out;
+    if (out.length > 0) return splitStanzasToTwoLines(out, 2);
   }
   const directLyrics = s.letra ?? s.le ?? s.Letra ?? s.texto ?? s.lyrics ?? s.letraOriginal;
   const letra = typeof directLyrics === 'string' ? directLyrics.trim() : '';

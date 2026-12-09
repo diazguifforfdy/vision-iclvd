@@ -328,3 +328,90 @@ export async function getEnglishVerseAsync(spanishBook, chapter, verseNumber) {
   const idx = Number(verseNumber) - 1;
   return (ch && ch[idx]) ? ch[idx] : '';
 }
+
+/**
+ * Segmenta un versículo bíblico largo en párrafos cortos ordenados sin perder el hilo ni alterar el original.
+ */
+export function segmentLongVerse(rawText, maxChars = 155) {
+  const clean = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (!clean || clean.length <= maxChars) return clean ? [clean] : [];
+
+  const segments = [];
+  let rest = clean;
+
+  while (rest.length > maxChars) {
+    const windowStr = rest.slice(0, maxChars + 1);
+    let cutIdx = -1;
+
+    // Prioriza cortes naturales por puntuación fuerte o coma cerca del final del segmento
+    for (const rx of [/[.;:!?]\s+/g, /,\s+/g]) {
+      let match;
+      let lastMatch = -1;
+      while ((match = rx.exec(windowStr)) !== null) {
+        if (match.index >= Math.floor(maxChars * 0.45)) {
+          lastMatch = match.index + match[0].length;
+        }
+      }
+      if (lastMatch > cutIdx) {
+        cutIdx = lastMatch;
+        break;
+      }
+    }
+
+    if (cutIdx <= 0) {
+      cutIdx = windowStr.lastIndexOf(' ');
+    }
+    if (cutIdx <= Math.floor(maxChars * 0.35)) {
+      cutIdx = maxChars;
+    }
+
+    const head = rest.slice(0, cutIdx).trim();
+    if (head) segments.push(head);
+    rest = rest.slice(cutIdx).trim();
+  }
+
+  if (rest) segments.push(rest);
+  return segments;
+}
+
+/**
+ * Divide un texto en N partes proporcionales para alinear la traducción inglesa con segmentos del español.
+ */
+export function splitTextIntoNParts(rawText, n) {
+  const clean = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (!clean || n <= 1) return clean ? [clean] : [];
+  const words = clean.split(' ');
+  if (words.length <= n) return words;
+  const parts = [];
+  for (let i = 0; i < n; i += 1) {
+    const start = Math.round((i * words.length) / n);
+    const end = Math.round(((i + 1) * words.length) / n);
+    const slice = words.slice(start, end).join(' ').trim();
+    if (slice) parts.push(slice);
+  }
+  return parts.length ? parts : [clean];
+}
+
+/**
+ * Empareja palabra por palabra Español arriba / Inglés debajo en MAYÚSCULAS para vista interlineal bilingüe.
+ */
+export function buildWordByWordPairs(spanishText, englishText) {
+  const esWords = String(spanishText || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  const enWords = String(englishText || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  if (esWords.length === 0) return [];
+  if (enWords.length === 0) {
+    return esWords.map((w) => ({ es: w.toUpperCase(), en: '' }));
+  }
+
+  const pairs = [];
+  for (let i = 0; i < esWords.length; i += 1) {
+    const enStart = Math.floor((i * enWords.length) / esWords.length);
+    const enEnd = Math.max(enStart + 1, Math.floor(((i + 1) * enWords.length) / esWords.length));
+    const enChunk = enWords.slice(enStart, enEnd).join(' ');
+    pairs.push({
+      es: esWords[i].toUpperCase(),
+      en: enChunk.toUpperCase(),
+    });
+  }
+  return pairs;
+}

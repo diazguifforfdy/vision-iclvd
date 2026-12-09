@@ -50,6 +50,7 @@ export const DEFAULT_STYLE_PREFS = {
   mostrarPieFoto: false,
   velocidadCintillo: 25,
   modoBilingue: false,
+  bilingualModeType: 'bloque', // 'bloque' | 'palabra'
   ambientePreset: 'aurora-esmeralda',
   transicion: 'fade',
   mostrarBarraInferior: true,
@@ -117,7 +118,7 @@ const savedFavoritesMedia = (() => {
 // Lista única y compartida de campos sincronizados entre Operador y Proyector (IPC + BroadcastChannel)
 export const PROJECTOR_SYNC_KEYS = [
   'texto', 'titulo', 'textoSecundario', 'tituloSecundario', 'etiquetaSeccion',
-  'fondo', 'ambientePreset', 'transicion', 'mostrarBarraInferior', 'modoBilingue',
+  'fondo', 'ambientePreset', 'transicion', 'mostrarBarraInferior', 'modoBilingue', 'bilingualModeType',
   'isBlackout', 'showText', 'fuente', 'negrita', 'autoSize', 'tamanoLetra', 'tamanoMaximoAuto',
   'mayusculas', 'colorTexto', 'colorSombra', 'sombraBlur', 'sombraOpacidad', 'interlineado',
   'paddingSuperior', 'paddingLateral', 'strokeWidth', 'strokeColor',

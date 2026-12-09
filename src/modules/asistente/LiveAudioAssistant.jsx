@@ -2,19 +2,53 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Mic, MonitorSpeaker, Sparkles, BookOpen, FileText, Play, ListPlus,
   Settings2, Trash2, Send, Volume2, Radio, Music, Zap, ExternalLink,
-  AlertCircle, Cpu,
+  AlertCircle, Cpu, ChevronLeft, ChevronRight, Link2, Crosshair,
 } from 'lucide-react';
 import {
   detectBibleReferences,
   extractSermonTopics,
   correctChurchSpeech,
   detectPrayerSpeech,
+  detectThematicConnections,
 } from './sermonDetector';
 import { detectSungSong, detectActiveStanzaIndex } from './autoFollowEngine';
 import { getEnglishBookName, getEnglishVerseAsync } from '../biblia/bilingualBible';
 import { suggestBible, matchLiveBibleReading } from '../../searchBible';
 
 const AUDIO_CFG_KEY = 'iclvd_live_audio_cfg_v1';
+
+export const AUDIO_PROFILES = {
+  voz: {
+    id: 'voz',
+    label: '🎙️ Voz / Predicación',
+    shortLabel: 'Voz (Sin ruido)',
+    desc: 'Supresión de ruido + filtro de sala 90 Hz + detección ultrarrápida de citas bíblicas (1.3s–3.2s).',
+    noiseSuppression: true,
+    echoCancellation: true,
+    autoGainControl: true,
+    highpassHz: 90,
+    minMs: 1350,
+    maxMs: 3200,
+    silenceThreshold: 3.6,
+    silenceTicksNeeded: 2,
+    vadEnergyPeak: 2.8,
+  },
+  mixto: {
+    id: 'mixto',
+    label: '🎵 Alabanza / Culto Mixto',
+    shortLabel: 'Alabanza / Mixto',
+    desc: 'Audio abierto sin supresión agresiva para captar instrumentos, cantos y coro congregacional (2.2s–4.4s).',
+    noiseSuppression: false,
+    echoCancellation: false,
+    autoGainControl: false,
+    highpassHz: 0,
+    minMs: 2200,
+    maxMs: 4400,
+    silenceThreshold: 2.2,
+    silenceTicksNeeded: 3,
+    vadEnergyPeak: 2.0,
+  },
+};
 
 const LOCAL_IA_MODELS = {
   tiny: {
@@ -48,6 +82,86 @@ const WHISPER_PRESETS = {
     model: 'whisper-1',
   },
 };
+
+function resampleTo16k(floatChunks, inputSampleRate) {
+  if (!floatChunks || floatChunks.length === 0) return new Float32Array(0);
+  let totalLen = 0;
+  for (const c of floatChunks) totalLen += c.length;
+  if (totalLen === 0) return new Float32Array(0);
+
+  const merged = new Float32Array(totalLen);
+  let offset = 0;
+  for (const c of floatChunks) {
+    merged.set(c, offset);
+    offset += c.length;
+  }
+
+  const targetRate = 16000;
+  if (!inputSampleRate || inputSampleRate === targetRate) return merged;
+
+  const ratio = inputSampleRate / targetRate;
+  const outLen = Math.max(1, Math.floor(merged.length / ratio));
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i += 1) {
+    const srcIdx = i * ratio;
+    const lo = Math.floor(srcIdx);
+    const hi = Math.min(merged.length - 1, lo + 1);
+    const frac = srcIdx - lo;
+    out[i] = merged[lo] * (1 - frac) + merged[hi] * frac;
+  }
+  return out;
+}
+
+function getAdjacentBibleVerse(bibliaData, book, chapter, verse, delta) {
+  if (!Array.isArray(bibliaData) || !book) return null;
+  const bIdx = bibliaData.findIndex((b) => (b.book || b.nombre) === book);
+  if (bIdx < 0) return null;
+  const bObj = bibliaData[bIdx];
+  const chaps = bObj.chapters || [];
+  const cIdx = chaps.findIndex((c) => Number(c.chapter) === Number(chapter));
+  if (cIdx < 0) return null;
+  const verses = chaps[cIdx].verses || [];
+  const nextV = Number(verse) + delta;
+
+  if (nextV >= 1 && nextV <= verses.length) {
+    return {
+      book,
+      chapter: Number(chapter),
+      verse: nextV,
+      text: verses[nextV - 1],
+      ref: `${book} ${chapter}:${nextV}`,
+      confidence: 'secuencia',
+    };
+  }
+  if (delta > 0 && cIdx + 1 < chaps.length) {
+    const nc = chaps[cIdx + 1];
+    if (nc.verses?.length > 0) {
+      return {
+        book,
+        chapter: Number(nc.chapter),
+        verse: 1,
+        text: nc.verses[0],
+        ref: `${book} ${nc.chapter}:1`,
+        confidence: 'secuencia',
+      };
+    }
+  }
+  if (delta < 0 && cIdx - 1 >= 0) {
+    const pc = chaps[cIdx - 1];
+    const lastIdx = (pc.verses?.length || 1) - 1;
+    if (pc.verses?.length > 0) {
+      return {
+        book,
+        chapter: Number(pc.chapter),
+        verse: lastIdx + 1,
+        text: pc.verses[lastIdx],
+        ref: `${book} ${pc.chapter}:${lastIdx + 1}`,
+        confidence: 'secuencia',
+      };
+    }
+  }
+  return null;
+}
 
 function loadAudioConfig() {
   try {
@@ -91,6 +205,14 @@ export default function LiveAudioAssistant({
   const [autoMode, setAutoMode] = useState(savedCfg.autoMode || 'sugerir');
   // Etapa del culto: 'todo' | 'alabanza' | 'predicacion' | 'oracion'
   const [servicePhase, setServicePhase] = useState(savedCfg.servicePhase || 'todo');
+  // Perfil de captura DSP: 'voz' (supresión ruido, baja latencia) | 'mixto' (alabanza/música)
+  const [audioProfile, setAudioProfile] = useState(
+    AUDIO_PROFILES[savedCfg.audioProfile] ? savedCfg.audioProfile : 'voz'
+  );
+  // Auto-enfoque en la sugerencia entrante (pausable con 1 clic o temporalmente si el usuario hace scroll)
+  const [autoFocusEnabled, setAutoFocusEnabled] = useState(savedCfg.autoFocusEnabled ?? true);
+  const [autoJumpOnDetect, setAutoJumpOnDetect] = useState(savedCfg.autoJumpOnDetect ?? false);
+  const [manualScrollPauseUntil, setManualScrollPauseUntil] = useState(0);
 
   // Fuente de audio y motor de transcripción
   const [sourceMode, setSourceMode] = useState(savedCfg.sourceMode || 'mic'); // 'system' | 'mic'
@@ -122,16 +244,25 @@ export default function LiveAudioAssistant({
   const [capturedCount, setCapturedCount] = useState(0);
   const [manualInput, setManualInput] = useState('');
 
-  // Sugerencias en 3 columnas
+  // Sugerencias en 3 columnas + Temas conectados (Biblia ↔ Folletos)
   const [topics, setTopics] = useState([]);
+  const [thematicConnections, setThematicConnections] = useState([]);
   const [bibleSuggestions, setBibleSuggestions] = useState([]);
   const [messageSuggestions, setMessageSuggestions] = useState([]);
   const [songSuggestions, setSongSuggestions] = useState([]);
   const [prayerDetected, setPrayerDetected] = useState(false);
+  const [focusedVerseRef, setFocusedVerseRef] = useState('');
+  const [focusedSongId, setFocusedSongId] = useState('');
+  const [focusedMsgId, setFocusedMsgId] = useState('');
 
   const streamRef = useRef(null);
   const audioCtxRef = useRef(null);
   const analyserRef = useRef(null);
+  const processorRef = useRef(null);
+  const pcmBufferRef = useRef([]);
+  const pcmStartAtRef = useRef(0);
+  const pcmSilenceTicksRef = useRef(0);
+  const queuedPcmRef = useRef(null);
   const rafRef = useRef(null);
   const speechRef = useRef(null);
   const recorderCheckRef = useRef(null);
@@ -143,14 +274,22 @@ export default function LiveAudioAssistant({
   const peakEnergyRef = useRef(0);
   const listeningRef = useRef(false);
   const lastQueryRef = useRef('');
+  const lastThemeQueryRef = useRef('');
   const lastAutoVerseRef = useRef('');
+  const lastAutoJumpKeyRef = useRef('');
   const lastAutoStanzaTsRef = useRef(0);
+  const topBibleCardRef = useRef(null);
+  const topSongCardRef = useRef(null);
+  const topMessageCardRef = useRef(null);
 
   // Persistir configuración de audio
   useEffect(() => {
     saveAudioConfig({
       autoMode,
       servicePhase,
+      audioProfile,
+      autoFocusEnabled,
+      autoJumpOnDetect,
       sourceMode,
       sttMode,
       localModelTier,
@@ -164,6 +303,9 @@ export default function LiveAudioAssistant({
   }, [
     autoMode,
     servicePhase,
+    audioProfile,
+    autoFocusEnabled,
+    autoJumpOnDetect,
     sourceMode,
     sttMode,
     localModelTier,
@@ -181,6 +323,19 @@ export default function LiveAudioAssistant({
     if (meta) {
       setWhisperEndpoint(meta.endpoint);
       setWhisperModel(meta.model);
+    }
+  };
+
+  // Al cambiar etapa rápida entre Alabanza y Predicación, ajusta automáticamente el perfil recomendado
+  const handleSelectPhase = (phaseId) => {
+    setServicePhase(phaseId);
+    if (phaseId === 'alabanza') setAudioProfile('mixto');
+    else if (phaseId === 'predicacion') setAudioProfile('voz');
+  };
+
+  const pauseFocusOnManualScroll = () => {
+    if (autoFocusEnabled) {
+      setManualScrollPauseUntil(Date.now() + 8000);
     }
   };
 
@@ -210,6 +365,7 @@ export default function LiveAudioAssistant({
       statusText,
       capturedCount,
       servicePhase,
+      audioProfile,
       totalSuggestions: bibleSuggestions.length + messageSuggestions.length + songSuggestions.length,
     });
   }, [
@@ -218,13 +374,14 @@ export default function LiveAudioAssistant({
     statusText,
     capturedCount,
     servicePhase,
+    audioProfile,
     bibleSuggestions.length,
     messageSuggestions.length,
     songSuggestions.length,
     onStatusChange,
   ]);
 
-  // Analiza el texto recién transcrito y actualiza las 3 columnas según la etapa del culto
+  // Analiza el texto recién transcrito y actualiza columnas + temas conectados (Biblia ↔ Folletos)
   const analyzeTranscript = useCallback(async (fullText) => {
     const corrected = correctChurchSpeech(String(fullText || '').slice(-650));
     if (!corrected) return;
@@ -233,7 +390,7 @@ export default function LiveAudioAssistant({
       servicePhase === 'oracion' || (servicePhase === 'todo' && detectPrayerSpeech(corrected));
     setPrayerDetected(isPrayerNow);
 
-    // 1) Referencias bíblicas explícitas (siempre activas salvo pausa manual total si no hay cita)
+    // 1) Referencias bíblicas explícitas + lectura bíblica en vivo
     const explicitRefs = detectBibleReferences(corrected, bibliaData);
     const liveReadingRefs =
       servicePhase === 'alabanza' || isPrayerNow ? [] : matchLiveBibleReading(corrected, 3);
@@ -245,10 +402,10 @@ export default function LiveAudioAssistant({
       }
     }
 
-    // 2) Auto Biblia (cita explícita o lectura textual de muy alta confianza)
+    // 2) Auto Biblia (proyección automática solo si operador eligió auto-biblia o auto-culto)
     const autoCandidate =
       explicitRefs[explicitRefs.length - 1] ||
-      (liveReadingRefs[0] && liveReadingRefs[0].confidence === 'lectura' && liveReadingRefs[0].score >= 0.74
+      (liveReadingRefs[0] && liveReadingRefs[0].confidence === 'lectura' && liveReadingRefs[0].score >= 0.72
         ? liveReadingRefs[0]
         : null);
 
@@ -268,10 +425,18 @@ export default function LiveAudioAssistant({
       }
     }
 
-    // 3) Detección de Alabanza cantada (solo si no estamos en etapa Predicación ni Oración)
+    // 3) Detección de Alabanza cantada (prioritaria si perfil es mixto o etapa alabanza/todo)
     if (servicePhase !== 'predicacion' && !isPrayerNow && Array.isArray(allSongs) && allSongs.length > 0) {
       const detectedSongs = detectSungSong(corrected, allSongs, 4);
       setSongSuggestions(detectedSongs);
+      if (detectedSongs[0]?.song) {
+        const sKey = String(detectedSongs[0].song.id || detectedSongs[0].song.titulo || '');
+        setFocusedSongId(sKey);
+        if (autoJumpOnDetect && detectedSongs[0].confidence >= 70 && sKey !== lastAutoJumpKeyRef.current) {
+          lastAutoJumpKeyRef.current = sKey;
+          onSelectSong?.(detectedSongs[0].song, false);
+        }
+      }
     } else if (servicePhase === 'predicacion' || isPrayerNow) {
       setSongSuggestions([]);
     }
@@ -286,7 +451,7 @@ export default function LiveAudioAssistant({
       onSelectStanza
     ) {
       const now = Date.now();
-      if (now - lastAutoStanzaTsRef.current >= 2400) {
+      if (now - lastAutoStanzaTsRef.current >= 2000) {
         const match = detectActiveStanzaIndex(corrected, activeSongStanzas, activeStanzaIndex);
         if (match && match.index !== activeStanzaIndex) {
           lastAutoStanzaTsRef.current = now;
@@ -296,20 +461,34 @@ export default function LiveAudioAssistant({
       }
     }
 
-    // 4) Extracción de temas y respaldo temático (desactivado durante Oración para evitar falsos positivos)
+    // 4) Si está en oración o solo alabanza, omitir sugerencias temáticas
     if (isPrayerNow || servicePhase === 'alabanza') {
       setTopics([]);
+      setThematicConnections([]);
       setBibleSuggestions(combinedVerses.slice(0, 5));
+      if (combinedVerses[0]?.ref) setFocusedVerseRef(combinedVerses[0].ref);
       if (isPrayerNow) setMessageSuggestions([]);
       return;
     }
 
+    // 5) Cruce Temático Biblia ↔ Folletos cuando el predicador desarrolla un tema sin citar
+    const detectedThemes = detectThematicConnections(corrected, bibliaData, 2);
     const { keywords, query } = extractSermonTopics(corrected, 5);
     setTopics(keywords);
 
-    if (query && combinedVerses.length < 4 && keywords.length >= 2) {
+    // Enriquecer versículos con sugerencias del tema detectado o búsqueda semántica si aún hay espacio
+    for (const th of detectedThemes) {
+      for (const v of th.verses || []) {
+        if (combinedVerses.length < 5 && !combinedVerses.some((e) => e.ref === v.ref)) {
+          combinedVerses.push({ ...v, confidence: 'tema' });
+        }
+      }
+    }
+
+    const semanticQuery = query || detectedThemes[0]?.bibleQuery || '';
+    if (semanticQuery && combinedVerses.length < 4 && (keywords.length >= 1 || detectedThemes.length > 0)) {
       try {
-        const semantic = suggestBible(query, 4) || [];
+        const semantic = suggestBible(semanticQuery, 4) || [];
         for (const v of semantic) {
           const ref = `${v.libro} ${v.capitulo}:${v.numero}`;
           if (!combinedVerses.some((e) => e.ref === ref)) {
@@ -325,18 +504,54 @@ export default function LiveAudioAssistant({
         }
       } catch { /* ignore */ }
     }
-    setBibleSuggestions(combinedVerses.slice(0, 5));
 
-    // 5) Consulta a mensajes.db (FTS5 ordenado por BM25)
-    if (query && query !== lastQueryRef.current && window.electronAPI?.mensajes?.buscar) {
-      lastQueryRef.current = query;
+    const finalVerses = combinedVerses.slice(0, 5);
+    setBibleSuggestions(finalVerses);
+    if (finalVerses[0]?.ref) {
+      setFocusedVerseRef(finalVerses[0].ref);
+      const jumpKey = `bib:${finalVerses[0].ref}`;
+      if (
+        autoJumpOnDetect &&
+        (finalVerses[0].confidence === 'exacta' || finalVerses[0].confidence === 'lectura') &&
+        jumpKey !== lastAutoJumpKeyRef.current
+      ) {
+        lastAutoJumpKeyRef.current = jumpKey;
+        onOpenBibleVerse?.(finalVerses[0].book, finalVerses[0].chapter, finalVerses[0].verse);
+      }
+    }
+
+    // 6) Consulta a mensajes.db (FTS5 BM25) usando términos del tema + consulta doctrinal del cluster
+    const primaryFolletoQuery = detectedThemes[0]?.folletoQuery || query;
+    const themeSig = `${detectedThemes.map((t) => t.id).join(',')}|${primaryFolletoQuery}`;
+    let loadedMessages = [];
+
+    if (primaryFolletoQuery && themeSig !== lastThemeQueryRef.current && window.electronAPI?.mensajes?.buscar) {
+      lastQueryRef.current = primaryFolletoQuery;
+      lastThemeQueryRef.current = themeSig;
       try {
-        const res = await window.electronAPI.mensajes.buscar(query);
+        const res = await window.electronAPI.mensajes.buscar(primaryFolletoQuery);
         if (Array.isArray(res)) {
           const parrafos = res.filter((r) => r.tipo === 'parrafo' || r.texto_completo || r.snippet);
-          setMessageSuggestions((parrafos.length ? parrafos : res).slice(0, 4));
+          loadedMessages = (parrafos.length ? parrafos : res).slice(0, 4);
+          setMessageSuggestions(loadedMessages);
+          if (loadedMessages[0]) {
+            const mKey = `${loadedMessages[0].mensaje_id || loadedMessages[0].id}-${loadedMessages[0].numero || 0}`;
+            setFocusedMsgId(mKey);
+          }
         }
       } catch { /* ignore */ }
+    }
+
+    // Actualizar panel de Temas Conectados (Biblia + Folletos en paralelo)
+    if (detectedThemes.length > 0) {
+      setThematicConnections(
+        detectedThemes.map((th, idx) => ({
+          ...th,
+          folletos: idx === 0 && loadedMessages.length ? loadedMessages.slice(0, 2) : [],
+        }))
+      );
+    } else {
+      setThematicConnections([]);
     }
   }, [
     bibliaData,
@@ -345,24 +560,58 @@ export default function LiveAudioAssistant({
     activeStanzaIndex,
     autoMode,
     servicePhase,
+    autoJumpOnDetect,
     modoBilingue,
     onProjectVerse,
+    onOpenBibleVerse,
+    onSelectSong,
     onSelectStanza,
     onNotify,
   ]);
 
+  // Disparo rápido de análisis: 0 ms si hay patrón de cita/capítulo, 70 ms para voz continua
   useEffect(() => {
     const combined = `${transcript} ${interimText}`.trim();
     if (!combined) return;
-    const t = setTimeout(() => analyzeTranscript(combined), 280);
+    const looksLikeExplicitCitation = /\b\d{1,3}\s*[:y]\s*\d{1,3}\b|\b(?:capitulo|verso|versiculo|san\s+juan|apocalipsis|genesis|salmos|isaias|mateo|romanos|hebreos)\b/i.test(
+      combined.slice(-120)
+    );
+    const delay = looksLikeExplicitCitation ? 15 : 70;
+    const t = setTimeout(() => analyzeTranscript(combined), delay);
     return () => clearTimeout(t);
   }, [transcript, interimText, analyzeTranscript]);
+
+  // Auto-enfoque visual en la sugerencia entrante cuando el operador no está scrolleando manualmente
+  useEffect(() => {
+    if (!autoFocusEnabled || Date.now() < manualScrollPauseUntil) return;
+    const opts = { behavior: 'smooth', block: 'nearest' };
+    if (focusedVerseRef && topBibleCardRef.current) {
+      topBibleCardRef.current.scrollIntoView(opts);
+    }
+  }, [focusedVerseRef, autoFocusEnabled, manualScrollPauseUntil]);
+
+  useEffect(() => {
+    if (!autoFocusEnabled || Date.now() < manualScrollPauseUntil) return;
+    if (focusedSongId && topSongCardRef.current) {
+      topSongCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [focusedSongId, autoFocusEnabled, manualScrollPauseUntil]);
+
+  useEffect(() => {
+    if (!autoFocusEnabled || Date.now() < manualScrollPauseUntil) return;
+    if (focusedMsgId && topMessageCardRef.current) {
+      topMessageCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [focusedMsgId, autoFocusEnabled, manualScrollPauseUntil]);
 
   const stopListening = useCallback(() => {
     listeningRef.current = false;
     setListening(false);
     setAudioLevel(0);
     currentEnergyRef.current = 0;
+    peakEnergyRef.current = 0;
+    pcmBufferRef.current = [];
+    queuedPcmRef.current = null;
     setInterimText('');
     setStatusText('En espera');
 
@@ -377,6 +626,11 @@ export default function LiveAudioAssistant({
     if (activeRecorderRef.current) {
       try { activeRecorderRef.current.stop(); } catch { /* ignore */ }
       activeRecorderRef.current = null;
+    }
+    if (processorRef.current) {
+      try { processorRef.current.disconnect(); } catch { /* ignore */ }
+      processorRef.current.onaudioprocess = null;
+      processorRef.current = null;
     }
     if (speechRef.current) {
       try { speechRef.current.onend = null; speechRef.current.stop(); } catch { /* ignore */ }
@@ -411,7 +665,9 @@ export default function LiveAudioAssistant({
       } else if (msg.type === 'status' && msg.status === 'ready') {
         setLocalModelProgress(null);
         setLocalModelReady(true);
-        if (listeningRef.current) setStatusText('Escuchando con Whisper IA Local');
+        if (listeningRef.current) {
+          setStatusText(`Escuchando (${AUDIO_PROFILES[audioProfile]?.shortLabel || 'IA Local'})`);
+        }
       } else if (msg.type === 'result' && msg.id) {
         const resolver = localPendingRef.current.get(msg.id);
         if (resolver) {
@@ -430,53 +686,112 @@ export default function LiveAudioAssistant({
     };
     localWorkerRef.current = worker;
     return worker;
-  }, []);
+  }, [audioProfile]);
 
-  const transcribeBlobLocally = useCallback(async (blob, lang, modelId) => {
-    const arrayBuf = await blob.arrayBuffer();
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    const tempCtx = new AudioCtx();
-    let pcm;
-    try {
-      const decoded = await tempCtx.decodeAudioData(arrayBuf.slice(0));
-      const targetRate = 16000;
-      const length = Math.max(1, Math.ceil(decoded.duration * targetRate));
-      const offlineCtx = new OfflineAudioContext(1, length, targetRate);
-      const src = offlineCtx.createBufferSource();
-      src.buffer = decoded;
-      src.connect(offlineCtx.destination);
-      src.start(0);
-      const rendered = await offlineCtx.startRendering();
-      pcm = rendered.getChannelData(0).slice();
-    } finally {
-      try { await tempCtx.close(); } catch { /* ignore */ }
-    }
-
+  const sendPcmToWorker = useCallback((pcmFloat32, lang, modelId) => {
     const worker = ensureLocalWorker();
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     return new Promise((resolve, reject) => {
       localPendingRef.current.set(id, { resolve, reject });
       worker.postMessage(
-        { type: 'transcribe', id, audio: pcm, language: lang, model: modelId },
-        [pcm.buffer]
+        { type: 'transcribe', id, audio: pcmFloat32, language: lang, model: modelId },
+        [pcmFloat32.buffer]
       );
     });
   }, [ensureLocalWorker]);
 
-  // Ciclo inteligente por pausas naturales de voz (VAD entre 2.6s y 5.5s) para no partir palabras
-  const startWhisperLoop = useCallback((audioStream, activeSttMode = sttMode) => {
+  // Captura directa PCM 16 kHz para Whisper IA Local (sin demora de MediaRecorder/decodeAudioData + cola de 1 pendiente)
+  const startDirectPcmLoop = useCallback((ctx, inputNode) => {
+    const modelMeta = LOCAL_IA_MODELS[localModelTier] || LOCAL_IA_MODELS.base;
+    const prof = AUDIO_PROFILES[audioProfile] || AUDIO_PROFILES.voz;
+    const worker = ensureLocalWorker();
+    setLocalModelReady(false);
+    setStatusText(`Preparando ${modelMeta.label}...`);
+    worker.postMessage({ type: 'warmup', model: modelMeta.id });
+
+    const processor = ctx.createScriptProcessor(4096, 1, 1);
+    const silentGain = ctx.createGain();
+    silentGain.gain.value = 0;
+
+    inputNode.connect(processor);
+    processor.connect(silentGain);
+    silentGain.connect(ctx.destination);
+    processorRef.current = processor;
+
+    pcmBufferRef.current = [];
+    pcmStartAtRef.current = Date.now();
+    pcmSilenceTicksRef.current = 0;
+
+    const flushPcmBuffer = async (pcmFloat32) => {
+      if (!pcmFloat32 || pcmFloat32.length < 4800) return;
+      if (localBusyRef.current) {
+        // Guarda el último bloque de audio en lugar de descartarlo si la IA aún procesa el anterior
+        queuedPcmRef.current = pcmFloat32;
+        return;
+      }
+      localBusyRef.current = true;
+      try {
+        let nextPcm = pcmFloat32;
+        while (nextPcm && listeningRef.current) {
+          const rawChunk = await sendPcmToWorker(nextPcm, language, modelMeta.id);
+          const chunk = correctChurchSpeech(rawChunk);
+          if (chunk) {
+            setTranscript((prev) => `${prev} ${chunk}`.trim().slice(-2400));
+            setCapturedCount((c) => c + 1);
+            onTranscriptChunk?.(chunk);
+          }
+          setStatusText(`Escuchando (${prof.shortLabel})`);
+          nextPcm = queuedPcmRef.current;
+          queuedPcmRef.current = null;
+        }
+      } catch (err) {
+        setStatusText(err?.message || 'Error al procesar audio local');
+      } finally {
+        localBusyRef.current = false;
+      }
+    };
+
+    processor.onaudioprocess = (ev) => {
+      if (!listeningRef.current) return;
+      const channelData = ev.inputBuffer.getChannelData(0);
+      pcmBufferRef.current.push(new Float32Array(channelData));
+
+      // Cálculo ligero de RMS instantáneo
+      let sq = 0;
+      for (let i = 0; i < channelData.length; i += 4) sq += channelData[i] * channelData[i];
+      const rms = Math.sqrt(sq / (channelData.length / 4)) * 260;
+
+      if (rms < prof.silenceThreshold) pcmSilenceTicksRef.current += 1;
+      else pcmSilenceTicksRef.current = 0;
+
+      const elapsed = Date.now() - pcmStartAtRef.current;
+      const shouldFlush =
+        (elapsed >= prof.minMs && pcmSilenceTicksRef.current >= prof.silenceTicksNeeded) ||
+        elapsed >= prof.maxMs;
+
+      if (shouldFlush) {
+        const hadVoice = peakEnergyRef.current >= prof.vadEnergyPeak;
+        const segments = pcmBufferRef.current;
+        pcmBufferRef.current = [];
+        pcmStartAtRef.current = Date.now();
+        pcmSilenceTicksRef.current = 0;
+        peakEnergyRef.current = 0;
+
+        if (hadVoice && segments.length > 0) {
+          const pcm16k = resampleTo16k(segments, ctx.sampleRate);
+          flushPcmBuffer(pcm16k);
+        }
+      }
+    };
+  }, [localModelTier, audioProfile, language, ensureLocalWorker, sendPcmToWorker, onTranscriptChunk]);
+
+  // Ciclo para Whisper Cloud (Groq / OpenAI) adaptado al perfil de escucha activo
+  const startCloudWhisperLoop = useCallback((audioStream) => {
     if (!window.MediaRecorder) {
       setStatusText('MediaRecorder no soportado');
       return;
     }
-    const modelMeta = LOCAL_IA_MODELS[localModelTier] || LOCAL_IA_MODELS.base;
-    if (activeSttMode === 'local-ia') {
-      const worker = ensureLocalWorker();
-      setLocalModelReady(false);
-      setStatusText(`Preparando ${modelMeta.label}...`);
-      worker.postMessage({ type: 'warmup', model: modelMeta.id });
-    }
-
+    const prof = AUDIO_PROFILES[audioProfile] || AUDIO_PROFILES.voz;
     const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
       ? 'audio/webm;codecs=opus'
       : 'audio/webm';
@@ -503,40 +818,16 @@ export default function LiveAudioAssistant({
           clearInterval(recorderCheckRef.current);
           recorderCheckRef.current = null;
         }
-        const hadVoice = peakEnergyRef.current >= 3;
+        const hadVoice = peakEnergyRef.current >= prof.vadEnergyPeak;
         peakEnergyRef.current = 0;
 
-        if (listeningRef.current && audioStream.active) {
-          // Arranca inmediatamente el siguiente segmento para no perder palabras entre cortes
-          launchSegment();
-        }
-
+        if (listeningRef.current && audioStream.active) launchSegment();
         if (!hadVoice || chunks.length === 0) return;
 
         try {
           const blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' });
-
-          if (activeSttMode === 'local-ia') {
-            if (localBusyRef.current) return;
-            localBusyRef.current = true;
-            try {
-              const rawChunk = await transcribeBlobLocally(blob, language, modelMeta.id);
-              const chunk = correctChurchSpeech(rawChunk);
-              if (chunk) {
-                setTranscript((prev) => `${prev} ${chunk}`.trim().slice(-2200));
-                setCapturedCount((c) => c + 1);
-                if (onTranscriptChunk) onTranscriptChunk(chunk);
-              }
-              setStatusText(`Escuchando (${modelMeta.label.split('·')[0].trim()})`);
-            } finally {
-              localBusyRef.current = false;
-            }
-            return;
-          }
-
           const ab = await blob.arrayBuffer();
           const audioBytes = new Uint8Array(ab);
-
           if (window.electronAPI?.transcribeAudio) {
             const res = await window.electronAPI.transcribeAudio({
               audioBytes,
@@ -549,11 +840,11 @@ export default function LiveAudioAssistant({
             if (res && res.ok && res.text) {
               const chunk = correctChurchSpeech(res.text);
               if (chunk) {
-                setTranscript((prev) => `${prev} ${chunk}`.trim().slice(-2200));
+                setTranscript((prev) => `${prev} ${chunk}`.trim().slice(-2400));
                 setCapturedCount((c) => c + 1);
-                if (onTranscriptChunk) onTranscriptChunk(chunk);
+                onTranscriptChunk?.(chunk);
               }
-              setStatusText('Escuchando y analizando (Cloud)');
+              setStatusText(`Escuchando (${prof.shortLabel} · Cloud)`);
             } else if (res && res.error) {
               setStatusText(res.error);
             }
@@ -568,28 +859,17 @@ export default function LiveAudioAssistant({
       recorderCheckRef.current = setInterval(() => {
         if (mr.state !== 'recording') return;
         const elapsed = Date.now() - startedAt;
-        if (currentEnergyRef.current < 4) silenceTicks += 1;
+        if (currentEnergyRef.current < prof.silenceThreshold) silenceTicks += 1;
         else silenceTicks = 0;
 
-        // Corta limpio si hubo una pausa natural después de 2.6s, o al llegar a 5.4s máximo
-        if ((elapsed >= 2600 && silenceTicks >= 2) || elapsed >= 5400) {
+        if ((elapsed >= prof.minMs && silenceTicks >= prof.silenceTicksNeeded) || elapsed >= prof.maxMs) {
           try { mr.stop(); } catch { /* ignore */ }
         }
-      }, 250);
+      }, 180);
     };
 
     launchSegment();
-  }, [
-    sttMode,
-    localModelTier,
-    ensureLocalWorker,
-    transcribeBlobLocally,
-    whisperEndpoint,
-    whisperApiKey,
-    whisperModel,
-    language,
-    onTranscriptChunk,
-  ]);
+  }, [audioProfile, whisperEndpoint, whisperApiKey, whisperModel, language, onTranscriptChunk]);
 
   // Motor Web Speech opcional
   const startWebSpeech = useCallback(() => {
@@ -618,9 +898,9 @@ export default function LiveAudioAssistant({
       if (finals.trim()) {
         const cleanFinal = correctChurchSpeech(finals);
         setInterimText('');
-        setTranscript((prev) => `${prev} ${cleanFinal}`.trim().slice(-2200));
+        setTranscript((prev) => `${prev} ${cleanFinal}`.trim().slice(-2400));
         setCapturedCount((c) => c + 1);
-        if (onTranscriptChunk && cleanFinal) onTranscriptChunk(cleanFinal);
+        onTranscriptChunk?.(cleanFinal);
       }
     };
 
@@ -643,6 +923,7 @@ export default function LiveAudioAssistant({
   const startListening = useCallback(async () => {
     try {
       setStatusText('Conectando audio...');
+      const prof = AUDIO_PROFILES[audioProfile] || AUDIO_PROFILES.voz;
       let rawStream;
 
       if (sourceMode === 'system') {
@@ -658,7 +939,13 @@ export default function LiveAudioAssistant({
           throw new Error('No se recibió audio del sistema. Verifica que Zoom o el PC tenga audio activo.');
         }
       } else {
-        const audioConstraint = selectedDeviceId ? { deviceId: { exact: selectedDeviceId } } : true;
+        const audioConstraint = {
+          ...(selectedDeviceId ? { deviceId: { exact: selectedDeviceId } } : {}),
+          noiseSuppression: prof.noiseSuppression,
+          echoCancellation: prof.echoCancellation,
+          autoGainControl: prof.autoGainControl,
+          channelCount: 1,
+        };
         rawStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint, video: false });
       }
 
@@ -671,9 +958,21 @@ export default function LiveAudioAssistant({
       const ctx = new AudioCtx();
       audioCtxRef.current = ctx;
       const source = ctx.createMediaStreamSource(rawStream);
+
+      // Cadena DSP según perfil: en Voz aplica filtro paso-alto 90 Hz para limpiar retumbo y ruido grave
+      let captureNode = source;
+      if (prof.highpassHz > 0) {
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = prof.highpassHz;
+        hp.Q.value = 0.7;
+        source.connect(hp);
+        captureNode = hp;
+      }
+
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
-      source.connect(analyser);
+      captureNode.connect(analyser);
       analyserRef.current = analyser;
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
 
@@ -691,12 +990,12 @@ export default function LiveAudioAssistant({
       rafRef.current = requestAnimationFrame(tick);
 
       if (sttMode === 'local-ia') {
-        startWhisperLoop(rawStream, 'local-ia');
+        startDirectPcmLoop(ctx, captureNode);
       } else if (sttMode === 'whisper') {
-        setStatusText(sourceMode === 'system' ? 'Escuchando PC / Zoom (Cloud)' : 'Escuchando consola/mic (Cloud)');
-        startWhisperLoop(rawStream, 'whisper');
+        setStatusText(`Escuchando (${prof.shortLabel} · Cloud)`);
+        startCloudWhisperLoop(rawStream);
       } else {
-        setStatusText('Escuchando (Web Speech)');
+        setStatusText(`Escuchando (${prof.shortLabel} · Web Speech)`);
         startWebSpeech();
       }
     } catch (err) {
@@ -705,7 +1004,18 @@ export default function LiveAudioAssistant({
       setStatusText(msg);
       onNotify?.(msg);
     }
-  }, [sourceMode, selectedDeviceId, sttMode, refreshDevices, startWhisperLoop, startWebSpeech, stopListening, onNotify]);
+  }, [
+    sourceMode,
+    selectedDeviceId,
+    sttMode,
+    audioProfile,
+    refreshDevices,
+    startDirectPcmLoop,
+    startCloudWhisperLoop,
+    startWebSpeech,
+    stopListening,
+    onNotify,
+  ]);
 
   // Expone toggle rápido para la barra superior de App.jsx
   useEffect(() => {
@@ -723,13 +1033,14 @@ export default function LiveAudioAssistant({
     const val = manualInput.trim();
     if (!val) return;
     const clean = correctChurchSpeech(val);
-    setTranscript((prev) => `${prev} ${clean}`.trim().slice(-2200));
+    setTranscript((prev) => `${prev} ${clean}`.trim().slice(-2400));
     setCapturedCount((c) => c + 1);
     onTranscriptChunk?.(clean);
     setManualInput('');
   };
 
   const handleProjectSuggestedVerse = async (v) => {
+    setFocusedVerseRef(v.ref);
     let enText = '';
     let enRef = '';
     if (modoBilingue) {
@@ -739,7 +1050,24 @@ export default function LiveAudioAssistant({
     onProjectVerse?.(v.text, v.ref, enText, enRef);
   };
 
+  // Permite seguir avanzando o retrocediendo en el versículo sugerido sin perder el hilo
+  const handleStepSuggestedVerse = async (currentVerse, delta) => {
+    const nextVerse = getAdjacentBibleVerse(
+      bibliaData,
+      currentVerse.book,
+      currentVerse.chapter,
+      currentVerse.verse,
+      delta
+    );
+    if (!nextVerse) return;
+    setBibleSuggestions((prev) => [nextVerse, ...prev.filter((item) => item.ref !== nextVerse.ref)].slice(0, 5));
+    setFocusedVerseRef(nextVerse.ref);
+    await handleProjectSuggestedVerse(nextVerse);
+  };
+
   const handleProjectMessageQuote = (m) => {
+    const mKey = `${m.mensaje_id || m.id}-${m.numero || 0}`;
+    setFocusedMsgId(mKey);
     const fullText = String(m.texto_completo || m.snippet || m.titulo || '').replace(/\[\[|\]\]/g, '').trim();
     const title = `${m.codigo || ''} ${m.titulo || ''}${m.numero ? ` (Párr. ${m.numero})` : ''}`.trim();
     onProjectQuote?.(fullText, title);
@@ -748,10 +1076,13 @@ export default function LiveAudioAssistant({
   const usingCustomUsbOrSystemWithWebSpeech =
     sttMode === 'webspeech' && (sourceMode === 'system' || Boolean(selectedDeviceId));
 
+  const activeProfileMeta = AUDIO_PROFILES[audioProfile] || AUDIO_PROFILES.voz;
+  const focusPausedByScroll = autoFocusEnabled && Date.now() < manualScrollPauseUntil;
+
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-[#080c12]">
       {/* Barra de control superior de la sección Copiloto IA */}
-      <div className="px-5 py-3 border-b border-white/[0.08] bg-white/[0.02] flex flex-wrap items-center gap-3 text-xs shrink-0">
+      <div className="px-5 py-3 border-b border-white/[0.08] bg-white/[0.02] flex flex-wrap items-center gap-2.5 text-xs shrink-0">
         <button
           type="button"
           onClick={listening ? stopListening : startListening}
@@ -764,6 +1095,31 @@ export default function LiveAudioAssistant({
           {listening ? <Radio size={14} className="animate-pulse text-emerald-300" /> : <MonitorSpeaker size={14} />}
           <span>{listening ? 'Detener Escucha' : 'Iniciar Copiloto IA'}</span>
         </button>
+
+        {/* Perfiles claros de escucha (Voz con supresión vs Alabanza/Mixto) */}
+        <div
+          className="inline-flex items-center rounded-xl bg-white/[0.04] border border-white/[0.08] p-0.5"
+          title="Cambia entre Voz limpia con supresión de ruido o Audio abierto para Alabanza y culto mixto"
+        >
+          {Object.values(AUDIO_PROFILES).map((prof) => (
+            <button
+              key={prof.id}
+              type="button"
+              disabled={listening}
+              onClick={() => setAudioProfile(prof.id)}
+              title={listening ? `${prof.desc} (Detén y reinicia para cambiar perfil de micrófono)` : prof.desc}
+              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition ${
+                audioProfile === prof.id
+                  ? prof.id === 'voz'
+                    ? 'bg-sky-500/25 text-sky-200 border border-sky-500/40'
+                    : 'bg-amber-500/25 text-amber-200 border border-amber-500/40'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              } disabled:opacity-65`}
+            >
+              {prof.shortLabel}
+            </button>
+          ))}
+        </div>
 
         {/* Modo de Automatización */}
         <div className="inline-flex items-center rounded-xl bg-white/[0.04] border border-white/[0.08] p-0.5">
@@ -788,7 +1144,7 @@ export default function LiveAudioAssistant({
           ))}
         </div>
 
-        {/* Selector de Etapa del Culto (evita falsos positivos en oración) */}
+        {/* Etapa del Culto */}
         <div className="inline-flex items-center rounded-xl bg-white/[0.04] border border-white/[0.08] p-0.5">
           {[
             ['todo', 'Todo'],
@@ -799,7 +1155,7 @@ export default function LiveAudioAssistant({
             <button
               key={phaseId}
               type="button"
-              onClick={() => setServicePhase(phaseId)}
+              onClick={() => handleSelectPhase(phaseId)}
               className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition ${
                 servicePhase === phaseId
                   ? phaseId === 'oracion'
@@ -814,8 +1170,32 @@ export default function LiveAudioAssistant({
           ))}
         </div>
 
+        {/* Toggle Auto-Enfoque (pausable para respetar control manual) */}
+        <button
+          type="button"
+          onClick={() => {
+            setAutoFocusEnabled((v) => !v);
+            setManualScrollPauseUntil(0);
+          }}
+          title={
+            autoFocusEnabled
+              ? 'Auto-Enfoque activo: resalta y posiciona cada nueva sugerencia para avanzar al instante (clic para pausar)'
+              : 'Auto-Enfoque pausado: control 100% manual sin auto-scroll'
+          }
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition ${
+            autoFocusEnabled
+              ? focusPausedByScroll
+                ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+              : 'bg-white/[0.04] border-white/[0.08] text-zinc-400 hover:text-white'
+          }`}
+        >
+          <Crosshair size={12} />
+          {autoFocusEnabled ? (focusPausedByScroll ? 'Enfoque (Manual)' : 'Auto-Enfoque') : 'Manual'}
+        </button>
+
         {/* Nivel de señal (VU meter) */}
-        <div className="flex items-center gap-2 min-w-[110px]">
+        <div className="flex items-center gap-2 min-w-[95px]">
           <Volume2 size={14} className={listening ? 'text-emerald-400' : 'text-zinc-500'} />
           <div className="flex-1 h-2 rounded-full bg-white/[0.06] overflow-hidden">
             <div
@@ -825,16 +1205,31 @@ export default function LiveAudioAssistant({
           </div>
         </div>
 
-        {/* Estado + Temas detectados */}
-        <div className="flex-1 min-w-[160px] flex items-center gap-2 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowConfig((v) => !v)}
+          className={`ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
+            showConfig
+              ? 'bg-white/[0.1] border-white/[0.2] text-white'
+              : 'bg-white/[0.04] border-white/[0.08] text-zinc-300 hover:bg-white/[0.08]'
+          }`}
+        >
+          <Settings2 size={13} /> Ajustes IA
+        </button>
+      </div>
+
+      {/* Estado / Temas / Salto automático opcional */}
+      <div className="px-5 py-2 border-b border-white/[0.06] bg-white/[0.012] flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
+        <div className="flex items-center gap-2 overflow-hidden min-w-0">
+          <span className="text-zinc-400 shrink-0">{statusText}</span>
           {prayerDetected && (
             <span className="px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-500/40 text-purple-200 text-[10px] font-bold shrink-0">
               🙏 Oración detectada (sugerencias pausadas)
             </span>
           )}
-          {topics.length > 0 ? (
+          {topics.length > 0 && (
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-              <Sparkles size={12} className="text-emerald-400 shrink-0" />
+              <Sparkles size={11} className="text-emerald-400 shrink-0" />
               {topics.map((kw) => (
                 <span
                   key={kw}
@@ -844,22 +1239,21 @@ export default function LiveAudioAssistant({
                 </span>
               ))}
             </div>
-          ) : (
-            <span className="text-zinc-400 truncate text-[11px]">{statusText}</span>
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowConfig((v) => !v)}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
-            showConfig
-              ? 'bg-white/[0.1] border-white/[0.2] text-white'
-              : 'bg-white/[0.04] border-white/[0.08] text-zinc-300 hover:bg-white/[0.08]'
-          }`}
+        <label
+          className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer shrink-0"
+          title="Si está activo, al detectar una cita exacta o alabanza cambia automáticamente a esa pestaña para que sigas avanzando"
         >
-          <Settings2 size={13} /> Ajustes IA
-        </button>
+          <input
+            type="checkbox"
+            checked={autoJumpOnDetect}
+            onChange={(e) => setAutoJumpOnDetect(e.target.checked)}
+            className="accent-emerald-500"
+          />
+          Ir a vista al detectar
+        </label>
       </div>
 
       {/* Panel de configuración de audio y potencia IA Local */}
@@ -906,7 +1300,7 @@ export default function LiveAudioAssistant({
                 disabled={listening}
                 className="bg-zinc-900 border border-emerald-500/30 rounded-lg px-2 py-1 text-emerald-200 font-semibold"
               >
-                <option value="local-ia">Whisper IA Integrado (Offline · Sin claves)</option>
+                <option value="local-ia">Whisper IA Integrado (Offline · PCM Directo)</option>
                 <option value="whisper">Whisper Cloud (Groq / OpenAI con API Key)</option>
                 <option value="webspeech">Web Speech (Navegador)</option>
               </select>
@@ -943,11 +1337,15 @@ export default function LiveAudioAssistant({
             </label>
           </div>
 
+          <div className="text-[11px] text-sky-200/85 bg-sky-500/10 border border-sky-500/25 rounded-xl px-3 py-2">
+            <strong>Perfil activo — {activeProfileMeta.label}:</strong> {activeProfileMeta.desc}
+          </div>
+
           {sttMode === 'local-ia' && (
             <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-200">
               <span>
-                <strong>IA Local ({LOCAL_IA_MODELS[localModelTier]?.label}):</strong> Lee directo tu consola USB o Zoom con corte inteligente por pausas de voz.
-                {localModelReady ? ' Modelo cargado y listo.' : ' Se descarga una sola vez y queda guardado offline.'}
+                <strong>IA Local Directa ({LOCAL_IA_MODELS[localModelTier]?.label}):</strong> Captura PCM 16 kHz directa para responder en cuanto el predicador nombra la cita.
+                {localModelReady ? ' Modelo cargado y listo.' : ' Primera vez descarga una sola vez.'}
               </span>
               {localModelProgress && (
                 <div className="flex items-center gap-2 min-w-[180px]">
@@ -1028,7 +1426,69 @@ export default function LiveAudioAssistant({
         </div>
       )}
 
-      {/* Área principal: 3 Columnas limpias a altura completa */}
+      {/* Temas Conectados (Biblia ↔ Folletos) cuando el predicador desarrolla un tema sin citar */}
+      {thematicConnections.length > 0 && (
+        <div className="px-5 pt-3 shrink-0">
+          <div className="rounded-2xl bg-gradient-to-r from-emerald-950/40 via-sky-950/35 to-teal-950/40 border border-emerald-500/30 p-3 space-y-2">
+            <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+              <span className="inline-flex items-center gap-1.5">
+                <Link2 size={13} /> Temas Conectados (Biblia ↔ Folletos)
+              </span>
+              <span className="text-[10px] font-normal text-zinc-400">
+                Propuesta automática por contexto predicado
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {thematicConnections.map((th) => (
+                <div key={th.id} className="rounded-xl bg-black/35 border border-white/[0.08] p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white">{th.title}</span>
+                    <span className="text-[10px] text-emerald-300/80 capitalize truncate">
+                      {th.matchedTerms.join(' · ')}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(th.verses || []).map((v) => (
+                      <button
+                        key={v.ref}
+                        type="button"
+                        onClick={() => handleProjectSuggestedVerse(v)}
+                        title={`Proyectar ${v.ref}`}
+                        className="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-500/35 text-emerald-200 text-[10px] font-bold inline-flex items-center gap-1 transition"
+                      >
+                        <BookOpen size={10} /> {v.ref}
+                      </button>
+                    ))}
+                    {th.folletos?.length > 0 ? (
+                      th.folletos.map((m, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => onOpenMessage?.(m)}
+                          title="Abrir este folleto y párrafo para continuar la lectura"
+                          className="px-2 py-1 rounded-lg bg-teal-500/15 hover:bg-teal-500/30 border border-teal-500/35 text-teal-200 text-[10px] font-bold inline-flex items-center gap-1 transition max-w-[190px] truncate"
+                        >
+                          <FileText size={10} /> {m.codigo || m.titulo} {m.numero ? `§${m.numero}` : ''}
+                        </button>
+                      ))
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onOpenMessage?.({ query: th.folletoQuery })}
+                        className="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-teal-500/20 border border-white/[0.1] text-zinc-200 text-[10px] font-semibold inline-flex items-center gap-1 transition"
+                      >
+                        <FileText size={10} /> Buscar folletos del tema
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Área principal: 3 Columnas limpias con Auto-Enfoque y secuencia directa */}
       <div className="flex-1 min-h-0 p-5 overflow-hidden grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Columna 1: Alabanzas Detectadas */}
         <div className="flex flex-col min-h-0 bg-white/[0.02] border border-white/[0.07] rounded-2xl p-4">
@@ -1038,54 +1498,88 @@ export default function LiveAudioAssistant({
             </div>
             <span className="text-[10px] font-mono text-zinc-500">{songSuggestions.length}</span>
           </div>
-          <div className="flex-1 overflow-y-auto custom-scrollbar space-y-2 pr-1">
+          <div
+            onWheel={pauseFocusOnManualScroll}
+            className="flex-1 overflow-y-auto custom-scrollbar space-y-2 pr-1"
+          >
             {songSuggestions.length === 0 ? (
               <p className="text-xs text-zinc-500 py-4 leading-relaxed">
                 {servicePhase === 'predicacion' || prayerDetected
                   ? 'Detección de alabanzas pausada durante predicación u oración.'
-                  : 'Cuando canten una alabanza aparecerá aquí para abrir o proyectar al instante.'}
+                  : 'Cuando canten una alabanza aparecerá enfocada aquí para abrir o avanzar estrofas.'}
               </p>
             ) : (
-              songSuggestions.map((item, idx) => (
-                <div
-                  key={`${item.song.titulo || item.song.ti}-${idx}`}
-                  className="p-3 rounded-xl bg-amber-500/[0.08] border border-amber-500/30 space-y-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-amber-100 truncate">
-                      {item.song.titulo || item.song.ti}
-                    </span>
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 shrink-0">
-                      {item.confidence}%
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {onSelectSong && (
-                      <button
-                        type="button"
-                        onClick={() => onSelectSong(item.song, false)}
-                        className="flex-1 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition"
-                      >
-                        <ExternalLink size={11} /> Abrir
-                      </button>
+              songSuggestions.map((item, idx) => {
+                const sKey = String(item.song.id || item.song.titulo || '');
+                const isFocused = idx === 0 && focusedSongId === sKey;
+                return (
+                  <div
+                    key={`${item.song.titulo || item.song.ti}-${idx}`}
+                    ref={idx === 0 ? topSongCardRef : undefined}
+                    className={`p-3 rounded-xl border space-y-2.5 transition ${
+                      isFocused
+                        ? 'bg-amber-500/[0.14] border-amber-400/70 ring-1 ring-amber-400/40'
+                        : 'bg-amber-500/[0.07] border-amber-500/30'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-amber-100 truncate">
+                        {item.song.titulo || item.song.ti}
+                      </span>
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 shrink-0">
+                        {item.confidence}%
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {onSelectSong && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectSong(item.song, false)}
+                          className="flex-1 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition"
+                        >
+                          <ExternalLink size={11} /> Abrir y Seguir
+                        </button>
+                      )}
+                      {onSelectSong && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectSong(item.song, true)}
+                          className="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition"
+                        >
+                          <Play size={11} /> Proyectar
+                        </button>
+                      )}
+                    </div>
+                    {isFocused && activeSongStanzas.length > 1 && onSelectStanza && (
+                      <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-white/[0.08]">
+                        <button
+                          type="button"
+                          disabled={activeStanzaIndex <= 0}
+                          onClick={() => onSelectStanza(Math.max(0, activeStanzaIndex - 1))}
+                          className="px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[10px] text-zinc-200 disabled:opacity-40 inline-flex items-center gap-1"
+                        >
+                          <ChevronLeft size={11} /> Estrofa
+                        </button>
+                        <span className="text-[10px] font-mono text-zinc-400">
+                          {activeStanzaIndex >= 0 ? `${activeStanzaIndex + 1}/${activeSongStanzas.length}` : `${activeSongStanzas.length} bloques`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onSelectStanza(Math.min(activeSongStanzas.length - 1, Math.max(0, activeStanzaIndex + 1)))}
+                          className="px-2 py-1 rounded bg-emerald-600/70 hover:bg-emerald-500 text-[10px] font-bold text-white inline-flex items-center gap-1"
+                        >
+                          Estrofa <ChevronRight size={11} />
+                        </button>
+                      </div>
                     )}
-                    {onSelectSong && (
-                      <button
-                        type="button"
-                        onClick={() => onSelectSong(item.song, true)}
-                        className="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition"
-                      >
-                        <Play size={11} /> Proyectar
-                      </button>
-                    )}
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
 
-        {/* Columna 2: Biblia */}
+        {/* Columna 2: Biblia con Auto-Enfoque y secuencia Anterior/Siguiente */}
         <div className="flex flex-col min-h-0 bg-white/[0.02] border border-white/[0.07] rounded-2xl p-4">
           <div className="flex items-center justify-between mb-3 shrink-0">
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-300">
@@ -1093,74 +1587,105 @@ export default function LiveAudioAssistant({
             </div>
             <span className="text-[10px] font-mono text-zinc-500">{bibleSuggestions.length}</span>
           </div>
-          <div className="flex-1 overflow-y-auto custom-scrollbar space-y-2.5 pr-1">
+          <div
+            onWheel={pauseFocusOnManualScroll}
+            className="flex-1 overflow-y-auto custom-scrollbar space-y-2.5 pr-1"
+          >
             {bibleSuggestions.length === 0 ? (
               <p className="text-xs text-zinc-500 py-4 leading-relaxed">
                 Esperando cita o lectura bíblica del pastor...
               </p>
             ) : (
-              bibleSuggestions.map((v) => (
-                <div
-                  key={v.ref}
-                  className="p-3 rounded-xl bg-white/[0.035] border border-white/[0.08] hover:border-emerald-500/40 transition space-y-2"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-white">{v.ref}</span>
-                    <span
-                      className={`text-[9px] uppercase px-1.5 py-0.5 rounded font-bold ${
-                        v.confidence === 'exacta'
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : v.confidence === 'lectura'
-                          ? 'bg-amber-500/20 text-amber-200'
-                          : 'bg-teal-500/15 text-teal-300'
-                      }`}
-                    >
-                      {v.confidence === 'lectura' ? 'Lectura en vivo' : v.confidence}
-                    </span>
-                  </div>
-                  <p className="text-xs text-zinc-300 line-clamp-3 leading-relaxed">{v.text}</p>
-                  <div className="flex items-center gap-1.5 pt-0.5">
-                    {onOpenBibleVerse && (
+              bibleSuggestions.map((v, idx) => {
+                const isFocused = idx === 0 && focusedVerseRef === v.ref;
+                return (
+                  <div
+                    key={v.ref}
+                    ref={idx === 0 ? topBibleCardRef : undefined}
+                    className={`p-3 rounded-xl border transition space-y-2 ${
+                      isFocused
+                        ? 'bg-emerald-950/35 border-emerald-400/75 ring-1 ring-emerald-400/40'
+                        : 'bg-white/[0.035] border-white/[0.08] hover:border-emerald-500/40'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white">{v.ref}</span>
+                      <span
+                        className={`text-[9px] uppercase px-1.5 py-0.5 rounded font-bold ${
+                          v.confidence === 'exacta'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : v.confidence === 'lectura'
+                            ? 'bg-amber-500/20 text-amber-200'
+                            : v.confidence === 'secuencia'
+                            ? 'bg-sky-500/20 text-sky-200'
+                            : 'bg-teal-500/15 text-teal-300'
+                        }`}
+                      >
+                        {v.confidence === 'lectura' ? 'Lectura en vivo' : v.confidence}
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-300 line-clamp-3 leading-relaxed">{v.text}</p>
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      {onOpenBibleVerse && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenBibleVerse(v.book, v.chapter, v.verse)}
+                          className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                          title="Ir a este versículo exacto en Biblia para seguir avanzando con flechas"
+                        >
+                          <ExternalLink size={10} /> Abrir
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => onOpenBibleVerse(v.book, v.chapter, v.verse)}
-                        className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                        onClick={() => handleProjectSuggestedVerse(v)}
+                        className="flex-1 py-1.5 rounded-lg bg-emerald-600/85 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition"
                       >
-                        <ExternalLink size={10} /> Abrir
+                        <Play size={10} /> Proyectar
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleProjectSuggestedVerse(v)}
-                      className="flex-1 py-1.5 rounded-lg bg-emerald-600/85 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition"
-                    >
-                      <Play size={10} /> Proyectar
-                    </button>
-                    {onAddToSetlist && (
+                      {onAddToSetlist && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAddToSetlist({
+                              tipo: 'biblia',
+                              titulo: v.ref,
+                              subtitulo: v.text.slice(0, 60),
+                              data: { libro: v.book, capitulo: v.chapter, versiculo: v.verse, texto: v.text },
+                            })
+                          }
+                          className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/15 text-zinc-300 transition"
+                          title="Agregar a lista de culto"
+                        >
+                          <ListPlus size={12} />
+                        </button>
+                      )}
+                    </div>
+                    {/* Controles de avance directo para seguir la lectura del capítulo */}
+                    <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-white/[0.06]">
                       <button
                         type="button"
-                        onClick={() =>
-                          onAddToSetlist({
-                            tipo: 'biblia',
-                            titulo: v.ref,
-                            subtitulo: v.text.slice(0, 60),
-                            data: { libro: v.book, capitulo: v.chapter, versiculo: v.verse, texto: v.text },
-                          })
-                        }
-                        className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/15 text-zinc-300 transition"
-                        title="Agregar a lista de culto"
+                        onClick={() => handleStepSuggestedVerse(v, -1)}
+                        className="px-2 py-1 rounded bg-white/[0.05] hover:bg-white/[0.12] text-[10px] text-zinc-300 inline-flex items-center gap-1 transition"
                       >
-                        <ListPlus size={12} />
+                        <ChevronLeft size={11} /> Vers. ant.
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => handleStepSuggestedVerse(v, 1)}
+                        className="px-2.5 py-1 rounded bg-emerald-600/75 hover:bg-emerald-500 text-[10px] font-bold text-white inline-flex items-center gap-1 transition"
+                      >
+                        Sig. vers. <ChevronRight size={11} />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
 
-        {/* Columna 3: Folletos del Tema */}
+        {/* Columna 3: Folletos del Tema con apertura directa al párrafo */}
         <div className="flex flex-col min-h-0 bg-white/[0.02] border border-white/[0.07] rounded-2xl p-4">
           <div className="flex items-center justify-between mb-3 shrink-0">
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-teal-300">
@@ -1168,46 +1693,59 @@ export default function LiveAudioAssistant({
             </div>
             <span className="text-[10px] font-mono text-zinc-500">{messageSuggestions.length}</span>
           </div>
-          <div className="flex-1 overflow-y-auto custom-scrollbar space-y-2.5 pr-1">
+          <div
+            onWheel={pauseFocusOnManualScroll}
+            className="flex-1 overflow-y-auto custom-scrollbar space-y-2.5 pr-1"
+          >
             {messageSuggestions.length === 0 ? (
               <p className="text-xs text-zinc-500 py-4 leading-relaxed">
                 Las citas más relevantes de los folletos aparecerán aquí según el tema predicado.
               </p>
             ) : (
-              messageSuggestions.map((m, i) => (
-                <div
-                  key={`${m.mensaje_id || m.id}-${m.numero || i}`}
-                  className="p-3 rounded-xl bg-white/[0.035] border border-white/[0.08] hover:border-teal-500/40 transition space-y-2"
-                >
-                  <div className="text-xs font-bold text-white truncate">
-                    {m.codigo ? `${m.codigo} · ` : ''}{m.titulo}
-                    {m.numero ? ` (Párr. ${m.numero})` : ''}
-                  </div>
-                  {(m.snippet || m.texto_completo) && (
-                    <p className="text-xs text-zinc-300 line-clamp-3 leading-relaxed">
-                      {String(m.snippet || m.texto_completo).replace(/\[\[|\]\]/g, '')}
-                    </p>
-                  )}
-                  <div className="flex items-center gap-1.5 pt-0.5">
-                    {onOpenMessage && (
+              messageSuggestions.map((m, i) => {
+                const mKey = `${m.mensaje_id || m.id}-${m.numero || 0}`;
+                const isFocused = i === 0 && focusedMsgId === mKey;
+                return (
+                  <div
+                    key={`${m.mensaje_id || m.id}-${m.numero || i}`}
+                    ref={i === 0 ? topMessageCardRef : undefined}
+                    className={`p-3 rounded-xl border transition space-y-2 ${
+                      isFocused
+                        ? 'bg-teal-950/35 border-teal-400/75 ring-1 ring-teal-400/40'
+                        : 'bg-white/[0.035] border-white/[0.08] hover:border-teal-500/40'
+                    }`}
+                  >
+                    <div className="text-xs font-bold text-white truncate">
+                      {m.codigo ? `${m.codigo} · ` : ''}{m.titulo}
+                      {m.numero ? ` (Párr. ${m.numero})` : ''}
+                    </div>
+                    {(m.snippet || m.texto_completo) && (
+                      <p className="text-xs text-zinc-300 line-clamp-3 leading-relaxed">
+                        {String(m.snippet || m.texto_completo).replace(/\[\[|\]\]/g, '')}
+                      </p>
+                    )}
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      {onOpenMessage && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenMessage(m)}
+                          className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                          title="Abrir este folleto directamente en el párrafo indicado para seguir con ↓"
+                        >
+                          <ExternalLink size={10} /> Abrir Párrafo
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => onOpenMessage(m)}
-                        className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                        onClick={() => handleProjectMessageQuote(m)}
+                        className="flex-1 py-1.5 rounded-lg bg-teal-600/85 hover:bg-teal-500 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition"
                       >
-                        <ExternalLink size={10} /> Abrir
+                        <Play size={10} /> Proyectar
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleProjectMessageQuote(m)}
-                      className="flex-1 py-1.5 rounded-lg bg-teal-600/85 hover:bg-teal-500 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition"
-                    >
-                      <Play size={10} /> Proyectar
-                    </button>
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -1220,7 +1758,7 @@ export default function LiveAudioAssistant({
             type="text"
             value={manualInput}
             onChange={(e) => setManualInput(e.target.value)}
-            placeholder="Probar o buscar frase/cita manual (ej. 'Isaías 52 7' o 'Cuán hermosos son')..."
+            placeholder="Probar o buscar frase/cita/tema (ej. 'Isaías 52 7' o 'fe en la promesa')..."
             className="flex-1 h-9 bg-white/[0.04] border border-white/[0.08] rounded-xl px-3 text-xs text-zinc-100 placeholder-zinc-500 focus:border-emerald-500/60 outline-none"
           />
           <button
@@ -1234,7 +1772,7 @@ export default function LiveAudioAssistant({
         <div className="flex items-center gap-2 text-[11px] text-zinc-400">
           <span className="px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/[0.07]">
             <Mic size={11} className="inline mr-1 text-emerald-400" />
-            {capturedCount} frases enviadas al Resumen
+            {capturedCount} frases en Resumen
           </span>
           {onOpenSummary && (
             <button
@@ -1245,17 +1783,22 @@ export default function LiveAudioAssistant({
               Ver Resumen y Puntos
             </button>
           )}
-          {(transcript || interimText) && (
+          {(transcript || interimText || thematicConnections.length > 0) && (
             <button
               type="button"
               onClick={() => {
                 setTranscript('');
                 setInterimText('');
                 setTopics([]);
+                setThematicConnections([]);
                 setBibleSuggestions([]);
                 setMessageSuggestions([]);
                 setSongSuggestions([]);
+                setFocusedVerseRef('');
+                setFocusedSongId('');
+                setFocusedMsgId('');
                 lastQueryRef.current = '';
+                lastThemeQueryRef.current = '';
               }}
               className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-red-500/20 text-zinc-400 hover:text-red-300 transition"
               title="Limpiar sugerencias actuales"

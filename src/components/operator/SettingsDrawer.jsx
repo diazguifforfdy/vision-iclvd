@@ -31,6 +31,8 @@ export default function SettingsDrawer({
   onUpdateRemotePin,
   onOpenWhatsNew,
   onOpenOnboarding,
+  uiScale = 'auto',
+  onChangeUiScale,
 }) {
   const {
     fuente, negrita, autoSize, tamanoLetra, tamanoMaximoAuto, mayusculas,
@@ -404,6 +406,37 @@ export default function SettingsDrawer({
               />
               Guías Área Segura (5% / 10%)
             </label>
+
+            {onChangeUiScale && (
+              <div className="pt-2 border-t border-white/[0.06] space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-zinc-300">
+                  <span>Escala Interfaz (Cabina)</span>
+                  <span className="text-[10px] text-zinc-500">No afecta el proyector</span>
+                </div>
+                <div className="grid grid-cols-5 rounded-lg overflow-hidden border border-zinc-700">
+                  {[
+                    ['auto', 'Auto'],
+                    ['0.85', '85%'],
+                    ['0.9', '90%'],
+                    ['0.95', '95%'],
+                    ['1', '100%'],
+                  ].map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => onChangeUiScale(val)}
+                      className={`py-1.5 text-[11px] font-semibold transition ${
+                        String(uiScale) === val
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-zinc-800 text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

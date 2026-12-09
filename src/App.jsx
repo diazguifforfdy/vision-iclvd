@@ -120,6 +120,9 @@ import {
   getEnglishVerseAsync,
   hasFullOfflineEnglishBible,
   setOfflineEnglishBible,
+  segmentLongVerse,
+  splitTextIntoNParts,
+  buildWordByWordPairs,
 } from './modules/biblia/bilingualBible';
 
 const isBrowser = typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
@@ -281,7 +284,7 @@ function Operador() {
     agregarAListaCulto, quitarDeListaCulto,
     moverItemListaCulto, vaciarListaCulto, alertaEmergencia, setAlertaEmergencia,
     iluminacion, modoImagen, mostrarPieFoto, pieFoto,
-    modoBilingue, ambientePreset, transicion, mostrarBarraInferior, modoVentanaProyector,
+    modoBilingue, bilingualModeType, ambientePreset, transicion, mostrarBarraInferior, modoVentanaProyector,
     favoritosMedia, toggleFavoritoMedia, agregarTranscripcionBitacora,
     aplicarAmbiente, quitarFondo,
   } = useStore();
@@ -382,10 +385,34 @@ function Operador() {
   const [activeTab, setActiveTab] = useState('canciones');
   const [searchCanciones, setSearchCanciones] = useState('');
   const [searchBiblia, setSearchBiblia] = useState('');
-  const [bibleBookFilter, setBibleBookFilter] = useState('');
   const [showBibleGrid, setShowBibleGrid] = useState(true);
+  const [segmentLongVerses, setSegmentLongVerses] = useState(true);
+  const [uiScale, setUiScale] = useState(() => {
+    try { return window.localStorage.getItem('vision_ui_scale') || 'auto'; } catch { return 'auto'; }
+  });
+  const [effectiveUiScale, setEffectiveUiScale] = useState(1);
+  useEffect(() => {
+    try { window.localStorage.setItem('vision_ui_scale', uiScale); } catch { /* ignore */ }
+    const updateScale = () => {
+      if (uiScale !== 'auto') {
+        const parsed = Number(uiScale);
+        setEffectiveUiScale(Number.isFinite(parsed) && parsed >= 0.75 && parsed <= 1.15 ? parsed : 1);
+        return;
+      }
+      const w = window.innerWidth || 1366;
+      const h = window.innerHeight || 768;
+      if (w < 1180 || h < 680) setEffectiveUiScale(0.85);
+      else if (w < 1360 || h < 760) setEffectiveUiScale(0.9);
+      else if (w < 1500 || h < 840) setEffectiveUiScale(0.95);
+      else setEffectiveUiScale(1);
+    };
+    updateScale();
+    window.addEventListener('resize', updateScale);
+    return () => window.removeEventListener('resize', updateScale);
+  }, [uiScale]);
   const [assistantStatus, setAssistantStatus] = useState({ listening: false, audioLevel: 0, totalSuggestions: 0 });
   const assistantControlRef = useRef(null);
+  const [externalMensajeTarget, setExternalMensajeTarget] = useState(null);
   const [imageSearchTerm, setImageSearchTerm] = useState('');
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState('estilos');
@@ -1042,6 +1069,15 @@ function Operador() {
     }
   }, [selectedBook, selectedChapter]);
 
+  useEffect(() => {
+    if (activeTab !== 'biblias' || !selectedVerse) return;
+    const t = setTimeout(() => {
+      const el = document.querySelector(`[data-verse-num="${selectedVerse}"]`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [activeTab, selectedBook, selectedChapter, selectedVerse]);
+
 
   // ═══════════════════════════════════════════════════════════════════════
   // LÓGICA DERIVADA: allSongs (TODAS las canciones disponibles)
@@ -1158,14 +1194,16 @@ function Operador() {
     });
   };
 
-  // Proyecta un versículo (en español o bilingüe ES arriba / EN abajo) e informa el siguiente al Stage Display
-  const proyectarVersiculo = async (book, chapter, verseNum, spanishText) => {
-    const refEs = `${book} ${chapter}:${verseNum}`;
+  // Proyecta un versículo (completo o por segmento ordenado) e informa el siguiente al Stage Display
+  const proyectarVersiculo = async (book, chapter, verseNum, spanishText, partInfo = null) => {
+    const partSuffix = partInfo && partInfo.totalParts > 1 ? ` (${partInfo.partIdx + 1}/${partInfo.totalParts})` : '';
+    const refEs = `${book} ${chapter}:${verseNum}${partSuffix}`;
     const nextVerseText =
-      book === selectedBook && chapter === selectedChapter && currentChapterVerses[verseNum]
+      partInfo?.nextText ||
+      (book === selectedBook && chapter === selectedChapter && currentChapterVerses[verseNum]
         ? currentChapterVerses[verseNum]
-        : '';
-    const nextVerseLabel = nextVerseText ? `${book} ${chapter}:${verseNum + 1}` : '';
+        : '');
+    const nextVerseLabel = partInfo?.nextLabel || (nextVerseText ? `${book} ${chapter}:${verseNum + 1}` : '');
 
     if (!modoBilingue) {
       enviarTexto(spanishText, refEs, {
@@ -1176,14 +1214,20 @@ function Operador() {
       return;
     }
     const enBook = getEnglishBookName(book);
-    const refEn = `${enBook} ${chapter}:${verseNum}`;
-    const enSync =
+    const refEn = `${enBook} ${chapter}:${verseNum}${partSuffix}`;
+    const alignEnglishPart = (fullEn) => {
+      if (!fullEn || !partInfo || partInfo.totalParts <= 1) return fullEn;
+      const parts = splitTextIntoNParts(fullEn, partInfo.totalParts);
+      return parts[partInfo.partIdx] || fullEn;
+    };
+
+    const enSyncRaw =
       (book === selectedBook && chapter === selectedChapter && englishChapterVerses[verseNum - 1]) ||
       getEnglishVerseSync(book, chapter, verseNum);
 
-    if (enSync) {
+    if (enSyncRaw) {
       enviarTexto(spanishText, refEs, {
-        textoSecundario: enSync,
+        textoSecundario: alignEnglishPart(enSyncRaw),
         tituloSecundario: refEn,
         etiquetaSeccion: 'ES · EN',
         siguienteTexto: nextVerseText,
@@ -1198,10 +1242,10 @@ function Operador() {
       siguienteTexto: nextVerseText,
       siguienteEtiqueta: nextVerseLabel,
     });
-    const enAsync = await getEnglishVerseAsync(book, chapter, verseNum);
-    if (enAsync) {
+    const enAsyncRaw = await getEnglishVerseAsync(book, chapter, verseNum);
+    if (enAsyncRaw) {
       enviarTexto(spanishText, refEs, {
-        textoSecundario: enAsync,
+        textoSecundario: alignEnglishPart(enAsyncRaw),
         tituloSecundario: refEn,
         etiquetaSeccion: 'ES · EN',
         siguienteTexto: nextVerseText,
@@ -1913,7 +1957,11 @@ function Operador() {
 
   return (
     <ServiceRecorderProvider onNotify={mostrarAviso}>
-    <div className="w-screen h-screen overflow-hidden flex bg-[#070a0f] text-zinc-100 font-sans select-none relative border border-white/[0.06]">
+    <div className="w-screen h-screen overflow-hidden bg-[#070a0f]">
+    <div
+      style={effectiveUiScale !== 1 ? { zoom: effectiveUiScale } : undefined}
+      className="w-full h-full overflow-hidden flex bg-[#070a0f] text-zinc-100 font-sans select-none relative border border-white/[0.06]"
+    >
       
       {/* ============ SIDEBAR DE NAVEGACIÓN (Minimalista Obsidian + Esmeralda) ============ */}
       <nav className="w-20 bg-[#0b0f17] border-r border-white/[0.06] flex flex-col items-center py-4 gap-3.5 shrink-0">
@@ -2215,7 +2263,11 @@ function Operador() {
 
       {activeTab !== 'asistente' && (activeTab === 'mensajes' ? (
         <div className="flex-1 flex overflow-hidden min-h-0">
-          <MensajesView listWidth={mensajesListWidth} onListSplitterDown={onMensajesListResize} />
+          <MensajesView
+            listWidth={mensajesListWidth}
+            onListSplitterDown={onMensajesListResize}
+            externalTarget={externalMensajeTarget}
+          />
           <div onMouseDown={onMensajesPanelResize} className="w-1.5 shrink-0 cursor-col-resize bg-white/[0.05] hover:bg-emerald-500/60 transition-colors" title="Arrastrar para ajustar" />
           <aside style={{ width: mensajesPanelWidth }} className="bg-[#0b0f17] border-l border-white/[0.06] flex flex-col p-5 gap-5 overflow-y-auto custom-scrollbar shrink-0">
             <PanelServicio
@@ -2371,35 +2423,12 @@ function Operador() {
           )}
 
           {activeTab === 'biblias' && (
-            <aside className="w-[360px] shrink-0 bg-zinc-900/30 border-r border-zinc-800 flex flex-col z-10 relative">
-              <div className="p-3 border-b border-zinc-800 space-y-2">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold text-zinc-500 uppercase tracking-widest">Biblia · 2 Columnas</h3>
-                  <span className="text-[10px] bg-zinc-800 px-2 py-0.5 rounded text-zinc-400">
-                    {filteredList.isSearch ? `${filteredList.items?.length || 0} resultados` : oldTestamentBooks.length + newTestamentBooks.length}
-                  </span>
-                </div>
-                {!filteredList.isSearch && (
-                  <div className="relative">
-                    <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-500" />
-                    <input
-                      type="text"
-                      value={bibleBookFilter}
-                      onChange={(e) => setBibleBookFilter(e.target.value)}
-                      placeholder="Filtrar libro (ej. Mateo, Apocalipsis)..."
-                      className="w-full h-7 bg-zinc-950/70 border border-white/[0.08] rounded-lg pl-7 pr-6 text-xs text-zinc-200 placeholder-zinc-500 outline-none focus:border-emerald-500/50"
-                    />
-                    {bibleBookFilter && (
-                      <button
-                        type="button"
-                        onClick={() => setBibleBookFilter('')}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white"
-                      >
-                        <X size={12} />
-                      </button>
-                    )}
-                  </div>
-                )}
+            <aside className="w-[300px] xl:w-[350px] shrink-0 bg-zinc-900/30 border-r border-zinc-800 flex flex-col z-10 relative">
+              <div className="p-3 border-b border-zinc-800 flex items-center justify-between">
+                <h3 className="text-xs font-bold text-zinc-500 uppercase tracking-widest">Biblia · 2 Columnas</h3>
+                <span className="text-[10px] bg-zinc-800 px-2 py-0.5 rounded text-zinc-400">
+                  {filteredList.isSearch ? `${filteredList.items?.length || 0} resultados` : oldTestamentBooks.length + newTestamentBooks.length}
+                </span>
               </div>
               {filteredList.isSearch ? (
                 <div className="flex-1 overflow-y-auto p-2 custom-scrollbar space-y-1">
@@ -2431,18 +2460,16 @@ function Operador() {
                       Antiguo ({oldTestamentBooks.length})
                     </div>
                     <div className="flex-1 overflow-y-auto p-1.5 custom-scrollbar space-y-0.5">
-                      {oldTestamentBooks
-                        .filter((b) => !bibleBookFilter.trim() || b.book.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(bibleBookFilter.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')))
-                        .map((b, i) => (
-                          <button
-                            key={`ot-${i}`}
-                            onClick={() => { setSelectedBook(b.book); setSelectedChapter(1); setSelectedVerse(1); setSearchBiblia(''); }}
-                            className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs truncate transition-all ${selectedBook === b.book ? 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-200 font-semibold' : 'text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-200'}`}
-                            title={b.book}
-                          >
-                            {b.book}
-                          </button>
-                        ))}
+                      {oldTestamentBooks.map((b, i) => (
+                        <button
+                          key={`ot-${i}`}
+                          onClick={() => { setSelectedBook(b.book); setSelectedChapter(1); setSelectedVerse(1); setSearchBiblia(''); }}
+                          className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs truncate transition-all ${selectedBook === b.book ? 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-200 font-semibold' : 'text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-200'}`}
+                          title={b.book}
+                        >
+                          {b.book}
+                        </button>
+                      ))}
                     </div>
                   </div>
 
@@ -2452,18 +2479,16 @@ function Operador() {
                       Nuevo ({newTestamentBooks.length})
                     </div>
                     <div className="flex-1 overflow-y-auto p-1.5 custom-scrollbar space-y-0.5">
-                      {newTestamentBooks
-                        .filter((b) => !bibleBookFilter.trim() || b.book.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(bibleBookFilter.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')))
-                        .map((b, i) => (
-                          <button
-                            key={`nt-${i}`}
-                            onClick={() => { setSelectedBook(b.book); setSelectedChapter(1); setSelectedVerse(1); setSearchBiblia(''); }}
-                            className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs truncate transition-all ${selectedBook === b.book ? 'bg-sky-500/20 border border-sky-500/40 text-sky-200 font-semibold' : 'text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-200'}`}
-                            title={b.book}
-                          >
-                            {b.book}
-                          </button>
-                        ))}
+                      {newTestamentBooks.map((b, i) => (
+                        <button
+                          key={`nt-${i}`}
+                          onClick={() => { setSelectedBook(b.book); setSelectedChapter(1); setSelectedVerse(1); setSearchBiblia(''); }}
+                          className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs truncate transition-all ${selectedBook === b.book ? 'bg-sky-500/20 border border-sky-500/40 text-sky-200 font-semibold' : 'text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-200'}`}
+                          title={b.book}
+                        >
+                          {b.book}
+                        </button>
+                      ))}
                     </div>
                   </div>
                 </div>
@@ -2816,6 +2841,20 @@ function Operador() {
                         <List size={13} /> {showBibleGrid ? 'Ocultar Números' : 'Cap / Vers'}
                       </button>
 
+                      {/* Toggle Segmentación de versículos largos */}
+                      <button
+                        type="button"
+                        onClick={() => setSegmentLongVerses((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition ${
+                          segmentLongVerses
+                            ? 'bg-teal-500/20 border-teal-500/45 text-teal-200'
+                            : 'bg-white/[0.04] border-white/[0.08] text-zinc-400 hover:text-white hover:bg-white/[0.08]'
+                        }`}
+                        title="Divide versículos bíblicos largos en párrafos cortos ordenados (1/2, 2/2...)"
+                      >
+                        <Scissors size={12} /> {segmentLongVerses ? 'Segmentar Largos ON' : 'Versículo Completo'}
+                      </button>
+
                       {/* Modo Estudio: Conexiones Biblia <-> Folletos + Bosquejo del Pastor */}
                       <button
                         type="button"
@@ -2842,15 +2881,34 @@ function Operador() {
                       </button>
 
                       {modoBilingue && (
-                        <button
-                          type="button"
-                          onClick={importarBibliaIngles}
-                          title={englishBibleReady ? 'Biblia en inglés cargada offline (clic para cambiar archivo JSON)' : 'Importar archivo JSON de Biblia en inglés (KJV/NIV/ESV) para uso 100% offline'}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.08] text-[11px] text-zinc-300 transition"
-                        >
-                          <Upload size={12} />
-                          {englishBibleReady ? 'EN Offline ✓' : loadingEnglishChapter ? 'Cargando EN…' : 'Cargar EN JSON'}
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEstado({
+                                bilingualModeType: bilingualModeType === 'palabra' ? 'bloque' : 'palabra',
+                              })
+                            }
+                            title="Alternar entre Bloque (ES arriba / EN abajo) y Palabra × Palabra (ES arriba / EN debajo en MAYÚSCULAS)"
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition ${
+                              bilingualModeType === 'palabra'
+                                ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
+                                : 'bg-white/[0.04] border-white/[0.08] text-zinc-300 hover:bg-white/[0.08]'
+                            }`}
+                          >
+                            {bilingualModeType === 'palabra' ? 'Palabra × Palabra ON' : 'Bloque ES/EN'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={importarBibliaIngles}
+                            title={englishBibleReady ? 'Biblia en inglés cargada offline (clic para cambiar archivo JSON)' : 'Importar archivo JSON de Biblia en inglés (KJV/NIV/ESV) para uso 100% offline'}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.08] text-[11px] text-zinc-300 transition"
+                          >
+                            <Upload size={12} />
+                            {englishBibleReady ? 'EN Offline ✓' : loadingEnglishChapter ? 'Cargando EN…' : 'Cargar EN JSON'}
+                          </button>
+                        </>
                       )}
                     </div>
                   )}
@@ -3218,8 +3276,12 @@ function Operador() {
                   </div>
                   {(activeTab === 'canciones' ? selectedSongStanzas : currentChapterVerses).length > 0 ? (
                     (activeTab === 'canciones' ? selectedSongStanzas : currentChapterVerses).map((item, index) => {
+                      const verseSegments =
+                        activeTab === 'biblias' && segmentLongVerses ? segmentLongVerse(item, 155) : [item];
                       const isSelected = activeTab === 'canciones' ? (texto === item || textoConAcordes === item) : selectedVerse === index + 1;
-                      const isOnAir = (activeTab === 'canciones' && isSelected) || (activeTab === 'biblias' && texto === item);
+                      const isOnAir =
+                        (activeTab === 'canciones' && isSelected) ||
+                        (activeTab === 'biblias' && (texto === item || verseSegments.includes(texto)));
                       const englishVerseText =
                         activeTab === 'biblias' && modoBilingue
                           ? (englishChapterVerses[index] || getEnglishVerseSync(selectedBook, selectedChapter, index + 1))
@@ -3230,17 +3292,35 @@ function Operador() {
                       const isChorus = sectionMeta && /coro/i.test(sectionMeta);
                       const isBridge = sectionMeta && /(puente|pre-?coro|intro|final)/i.test(sectionMeta);
                       return (
-                        <button
+                        <div
                           key={index}
+                          data-verse-num={activeTab === 'biblias' ? index + 1 : undefined}
                           onClick={() => {
                             if (activeTab === 'canciones') {
                               proyectarEstrofa(cancionSeleccionada, index);
                             } else {
                               setSelectedVerse(index + 1);
-                              proyectarVersiculo(selectedBook, selectedChapter, index + 1, item);
+                              if (verseSegments.length > 1) {
+                                proyectarVersiculo(selectedBook, selectedChapter, index + 1, verseSegments[0], {
+                                  partIdx: 0,
+                                  totalParts: verseSegments.length,
+                                  nextText: verseSegments[1],
+                                  nextLabel: `${selectedBook} ${selectedChapter}:${index + 1} (2/${verseSegments.length})`,
+                                });
+                              } else {
+                                proyectarVersiculo(selectedBook, selectedChapter, index + 1, item);
+                              }
                             }
                           }}
-                          className={`relative w-full text-left p-4 rounded-xl border transition-all ${isOnAir ? 'border-emerald-500/70 bg-emerald-950/25 ring-1 ring-emerald-500/40 shadow-[0_0_24px_rgba(16,185,129,0.08)]' : isSelected ? 'border-teal-500/50 bg-teal-950/20' : 'border-white/[0.07] bg-white/[0.025] hover:border-white/[0.16] hover:bg-white/[0.045]'}`}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              e.currentTarget.click();
+                            }
+                          }}
+                          className={`relative w-full text-left p-4 rounded-xl border transition-all cursor-pointer ${isOnAir ? 'border-emerald-500/70 bg-emerald-950/25 ring-1 ring-emerald-500/40 shadow-[0_0_24px_rgba(16,185,129,0.08)]' : isSelected ? 'border-teal-500/50 bg-teal-950/20' : 'border-white/[0.07] bg-white/[0.025] hover:border-white/[0.16] hover:bg-white/[0.045]'}`}
                         >
                           {isOnAir && (
                             <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500 text-emerald-950 text-[9px] font-extrabold uppercase tracking-widest shadow">
@@ -3272,14 +3352,69 @@ function Operador() {
                                 </div>
                               )}
                               <p className="text-sm leading-relaxed text-zinc-100 whitespace-pre-wrap">{displayLine}</p>
+
+                              {/* Segmentos ordenados para versículos bíblicos largos */}
+                              {activeTab === 'biblias' && verseSegments.length > 1 && (
+                                <div className="mt-2.5 pt-2 border-t border-white/[0.06] flex flex-wrap gap-1.5">
+                                  {verseSegments.map((seg, sIdx) => {
+                                    const segActive = texto === seg;
+                                    const nextSeg = verseSegments[sIdx + 1] || '';
+                                    const nextSegLabel = nextSeg
+                                      ? `${selectedBook} ${selectedChapter}:${index + 1} (${sIdx + 2}/${verseSegments.length})`
+                                      : '';
+                                    return (
+                                      <button
+                                        key={sIdx}
+                                        type="button"
+                                        onClick={(ev) => {
+                                          ev.stopPropagation();
+                                          setSelectedVerse(index + 1);
+                                          proyectarVersiculo(selectedBook, selectedChapter, index + 1, seg, {
+                                            partIdx: sIdx,
+                                            totalParts: verseSegments.length,
+                                            nextText: nextSeg,
+                                            nextLabel: nextSegLabel,
+                                          });
+                                        }}
+                                        className={`px-2 py-1 rounded-lg text-[11px] font-medium text-left transition border ${
+                                          segActive
+                                            ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200 font-bold'
+                                            : 'bg-white/[0.04] hover:bg-emerald-500/15 border-white/[0.08] text-zinc-300'
+                                        }`}
+                                      >
+                                        <span className="font-mono text-[10px] text-emerald-300 mr-1.5">
+                                          {sIdx + 1}/{verseSegments.length}
+                                        </span>
+                                        {seg.length > 52 ? `${seg.slice(0, 52)}…` : seg}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
                               {activeTab === 'biblias' && modoBilingue && (
-                                <p className="text-xs leading-relaxed text-teal-200/70 italic mt-2 pt-2 border-t border-white/[0.06] whitespace-pre-wrap">
-                                  {englishVerseText || (loadingEnglishChapter ? 'Cargando traducción en inglés…' : 'Traducción en inglés no disponible offline (importa JSON o conecta internet).')}
-                                </p>
+                                bilingualModeType === 'palabra' && englishVerseText ? (
+                                  <div className="mt-2 pt-2 border-t border-white/[0.06] flex flex-wrap gap-x-2.5 gap-y-1.5">
+                                    {buildWordByWordPairs(item, englishVerseText).slice(0, 36).map((p, pIdx) => (
+                                      <span key={pIdx} className="inline-flex flex-col items-center leading-tight">
+                                        <span className="text-[11px] font-bold uppercase text-zinc-100">{p.es}</span>
+                                        {p.en && (
+                                          <span className="text-[9px] font-serif uppercase tracking-wider text-emerald-300/80">
+                                            {p.en}
+                                          </span>
+                                        )}
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <p className="text-xs leading-relaxed text-teal-200/70 italic mt-2 pt-2 border-t border-white/[0.06] whitespace-pre-wrap">
+                                    {englishVerseText || (loadingEnglishChapter ? 'Cargando traducción en inglés…' : 'Traducción en inglés no disponible offline (importa JSON o conecta internet).')}
+                                  </p>
+                                )
                               )}
                             </div>
                           </div>
-                        </button>
+                        </div>
                       );
                     })
                   ) : (
@@ -3329,16 +3464,24 @@ function Operador() {
           }}
           onOpenBibleVerse={(book, chapter, verse) => {
             setActiveTab('biblias');
+            if (verse) {
+              setPendingVerse(Number(verse));
+              setSelectedVerse(Number(verse));
+            }
             if (book) setSelectedBook(book);
             if (chapter) setSelectedChapter(Number(chapter));
-            if (verse) setSelectedVerse(Number(verse));
           }}
           onProjectQuote={(quoteText, quoteTitle) => {
             enviarTexto(quoteText, quoteTitle, { etiquetaSeccion: 'MENSAJE' });
           }}
           onOpenMessage={(m) => {
             setActiveTab('mensajes');
-            if (m?.titulo) mostrarAviso(`Abriendo Mensajes — busca «${m.codigo || m.titulo}»`);
+            setExternalMensajeTarget({
+              mensajeId: m?.mensaje_id || m?.id || null,
+              numero: m?.numero ?? null,
+              query: m?.query || (!m?.mensaje_id && !m?.id ? (m?.codigo || m?.titulo || '') : ''),
+              ts: Date.now(),
+            });
           }}
           onSelectSong={(song, projectFirst = false) => {
             if (!song) return;
@@ -3394,6 +3537,8 @@ function Operador() {
           onUpdateRemotePin={updateRemotePin}
           onOpenWhatsNew={() => setShowWhatsNewModal(true)}
           onOpenOnboarding={() => setShowOnboarding(true)}
+          uiScale={uiScale}
+          onChangeUiScale={setUiScale}
         />
       )}
 
@@ -3522,6 +3667,7 @@ function Operador() {
           {aviso}
         </div>
       )}
+    </div>
     </div>
     </ServiceRecorderProvider>
   );

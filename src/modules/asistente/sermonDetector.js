@@ -179,6 +179,8 @@ const STOP_WORDS = new Set([
   'sino', 'aunque', 'mientras', 'donde', 'como', 'aqui', 'ahi', 'verdad', 'creo', 'vamos',
 ]);
 
+const SHORT_DOCTRINAL_WORDS = new Set(['fe', 'don', 'luz', 'pan', 'paz', 'rey', 'voz', 'ley', 'fin', 'ira', 'oro']);
+
 // Extrae temas y palabras clave relevantes del último segmento del sermón
 export function extractSermonTopics(transcript, maxKeywords = 5) {
   const norm = NORMALIZE(transcript);
@@ -187,10 +189,11 @@ export function extractSermonTopics(transcript, maxKeywords = 5) {
   const freq = new Map();
   const words = norm.split(/\s+/);
   for (const w of words) {
-    if (w.length < 4) continue;
-    if (/^\d+$/.test(w)) continue;
+    if (!w || /^\d+$/.test(w)) continue;
+    const isShortDoctrinal = SHORT_DOCTRINAL_WORDS.has(w);
+    if (w.length < 4 && !isShortDoctrinal) continue;
     if (STOP_WORDS.has(w)) continue;
-    freq.set(w, (freq.get(w) || 0) + 1);
+    freq.set(w, (freq.get(w) || 0) + (isShortDoctrinal ? 2 : 1));
   }
 
   // Ordena priorizando términos repetidos o más específicos (más largos)
@@ -203,6 +206,179 @@ export function extractSermonTopics(transcript, maxKeywords = 5) {
     keywords: ranked,
     query: ranked.slice(0, 3).join(' '),
   };
+}
+
+// Catálogo de temas doctrinales y bíblicos para cruzar Biblia ↔ Folletos sin cita literal
+export const THEMATIC_BIBLE_MESSAGE_CLUSTERS = [
+  {
+    id: 'fe-promesa',
+    title: 'Fe y Promesa Inmutable',
+    triggers: ['fe', 'creer', 'promesa', 'prometio', 'abraham', 'inmutable', 'certeza', 'confianza', 'dudar', 'esperanza'],
+    bibleQuery: 'fe promesa abraham certeza',
+    folletoQuery: 'fe promesa perfecta abraham',
+    keyRefs: [
+      { book: 'Hebreos', chapter: 11, verse: 1 },
+      { book: 'Romanos', chapter: 4, verse: 21 },
+      { book: 'Hebreos', chapter: 6, verse: 17 },
+    ],
+  },
+  {
+    id: 'gracia-redencion',
+    title: 'Gracia, Sangre y Redención',
+    triggers: ['gracia', 'redencion', 'redimido', 'sangre', 'cruz', 'calvario', 'perdon', 'justificacion', 'sacrificio', 'cordero', 'expiacion'],
+    bibleQuery: 'gracia sangre redencion cruz',
+    folletoQuery: 'gracia redencion sangre cordero',
+    keyRefs: [
+      { book: 'Efesios', chapter: 2, verse: 8 },
+      { book: 'Efesios', chapter: 1, verse: 7 },
+      { book: 'Romanos', chapter: 3, verse: 24 },
+    ],
+  },
+  {
+    id: 'espiritu-nuevo-nacimiento',
+    title: 'Espíritu Santo y Nuevo Nacimiento',
+    triggers: ['espiritu', 'pentecostes', 'bautismo', 'fuego', 'uncion', 'nacido', 'nacimiento', 'agua', 'regeneracion', 'consolador', 'paloma'],
+    bibleQuery: 'espiritu santo nacer de nuevo',
+    folletoQuery: 'bautismo espiritu santo nuevo nacimiento',
+    keyRefs: [
+      { book: 'Juan', chapter: 3, verse: 5 },
+      { book: 'Hechos', chapter: 2, verse: 38 },
+      { book: 'Romanos', chapter: 8, verse: 11 },
+    ],
+  },
+  {
+    id: 'segunda-venida-rapto',
+    title: 'Segunda Venida, Trompeta y Rapto',
+    triggers: ['venida', 'rapto', 'arrebatamiento', 'trompeta', 'nubes', 'voz', 'arcangel', 'parusia', 'regreso', 'esperando'],
+    bibleQuery: 'trompeta arrebatados nubes venida',
+    folletoQuery: 'rapto trompeta segunda venida',
+    keyRefs: [
+      { book: '1 Tesalonicenses', chapter: 4, verse: 16 },
+      { book: '1 Corintios', chapter: 15, verse: 52 },
+      { book: 'Lucas', chapter: 17, verse: 30 },
+    ],
+  },
+  {
+    id: 'sellos-revelacion',
+    title: 'Los Sellos, Misterios y Revelación',
+    triggers: ['sello', 'sellos', 'misterio', 'misterios', 'revelacion', 'revelado', 'septimo', 'trueno', 'truenos', 'angel', 'profeta', 'edad', 'edades'],
+    bibleQuery: 'misterio septimo angel trompeta',
+    folletoQuery: 'septimo sello misterio revelacion',
+    keyRefs: [
+      { book: 'Apocalipsis', chapter: 10, verse: 7 },
+      { book: 'Amós', chapter: 3, verse: 7 },
+      { book: 'Mateo', chapter: 16, verse: 17 },
+    ],
+  },
+  {
+    id: 'novia-iglesia',
+    title: 'La Novia, Adopción y Unidad',
+    triggers: ['novia', 'esposa', 'iglesia', 'cuerpo', 'adopcion', 'estatura', 'varon', 'perfecto', 'unidad', 'vestidura', 'lino'],
+    bibleQuery: 'esposa cordero lino fino estatura',
+    folletoQuery: 'novia adopcion estatura varon perfecto',
+    keyRefs: [
+      { book: 'Efesios', chapter: 4, verse: 13 },
+      { book: 'Apocalipsis', chapter: 19, verse: 7 },
+      { book: 'Romanos', chapter: 8, verse: 19 },
+    ],
+  },
+  {
+    id: 'sanidad-divina',
+    title: 'Sanidad Divina y Llagas',
+    triggers: ['sanidad', 'sano', 'enfermedad', 'llagas', 'herida', 'milagro', 'imposicion', 'manos', 'aceite', 'curado', 'dolencia'],
+    bibleQuery: 'llagas fuimos nosotros curados',
+    folletoQuery: 'sanidad divina fe llaga',
+    keyRefs: [
+      { book: 'Isaías', chapter: 53, verse: 5 },
+      { book: '1 Pedro', chapter: 2, verse: 24 },
+      { book: 'Marcos', chapter: 16, verse: 18 },
+    ],
+  },
+  {
+    id: 'oracion-intercesion',
+    title: 'Oración, Vigilia y Clamor',
+    triggers: ['orar', 'oracion', 'clamor', 'clama', 'clamar', 'ayuno', 'vigilia', 'intercesion', 'rodillas', 'suplica', 'humillacion'],
+    bibleQuery: 'pedid dara orar sin cesar',
+    folletoQuery: 'oracion clamor respuesta fe',
+    keyRefs: [
+      { book: 'Jeremías', chapter: 33, verse: 3 },
+      { book: 'Mateo', chapter: 7, verse: 7 },
+      { book: 'Santiago', chapter: 5, verse: 16 },
+    ],
+  },
+  {
+    id: 'amor-comunion',
+    title: 'Amor Divino y Hermandad',
+    triggers: ['amor', 'amarnos', 'caridad', 'perdonar', 'hermandad', 'misericordia', 'compasion', 'bondad', 'humildad'],
+    bibleQuery: 'amor sufrido benigno caridad',
+    folletoQuery: 'amor divino caridad piedra angular',
+    keyRefs: [
+      { book: '1 Corintios', chapter: 13, verse: 4 },
+      { book: '1 Juan', chapter: 4, verse: 8 },
+      { book: 'Juan', chapter: 13, verse: 34 },
+    ],
+  },
+];
+
+function resolveVerseFromBible(bibliaData, book, chapter, verse) {
+  if (!Array.isArray(bibliaData) || bibliaData.length === 0) return null;
+  const targetNorm = NORMALIZE(book);
+  const bObj = bibliaData.find((b) => NORMALIZE(b.book || b.nombre) === targetNorm);
+  const cObj = bObj?.chapters?.find((c) => Number(c.chapter) === Number(chapter));
+  const text = cObj?.verses?.[Number(verse) - 1];
+  if (!text) return null;
+  const canonicalBook = bObj.book || bObj.nombre || book;
+  return {
+    book: canonicalBook,
+    chapter: Number(chapter),
+    verse: Number(verse),
+    text,
+    ref: `${canonicalBook} ${chapter}:${verse}`,
+    confidence: 'tema',
+  };
+}
+
+// Detecta temas implícitos cruzando Biblia y Folletos cuando el predicador desarrolla un asunto sin citarlo
+export function detectThematicConnections(transcript, bibliaData = [], maxThemes = 3) {
+  const clean = correctChurchSpeech(transcript);
+  const norm = NORMALIZE(clean);
+  if (!norm || norm.length < 8) return [];
+
+  const tokens = norm.split(/\s+/).filter(Boolean);
+  const tokenSet = new Set(tokens);
+  const results = [];
+
+  for (const cluster of THEMATIC_BIBLE_MESSAGE_CLUSTERS) {
+    const matchedTerms = [];
+    for (const trig of cluster.triggers) {
+      if (tokenSet.has(trig) || (trig.length >= 5 && norm.includes(trig))) {
+        matchedTerms.push(trig);
+      }
+    }
+    if (matchedTerms.length === 0) continue;
+
+    // Requiere 2+ coincidencias temáticas o 1 término doctrinal altamente específico (>= 6 letras o 'fe'/'rapto'/'sellos')
+    const hasStrongSingle = matchedTerms.some((t) => t.length >= 6 || t === 'rapto' || t === 'sello' || t === 'sellos');
+    if (matchedTerms.length < 2 && !hasStrongSingle) continue;
+
+    const verses = cluster.keyRefs
+      .map((r) => resolveVerseFromBible(bibliaData, r.book, r.chapter, r.verse))
+      .filter(Boolean);
+
+    results.push({
+      id: cluster.id,
+      title: cluster.title,
+      matchedTerms: Array.from(new Set(matchedTerms)).slice(0, 4),
+      score: matchedTerms.length * 2 + (hasStrongSingle ? 1 : 0),
+      bibleQuery: cluster.bibleQuery,
+      folletoQuery: cluster.folletoQuery,
+      keyRefs: cluster.keyRefs.map((r) => `${r.book} ${r.chapter}:${r.verse}`),
+      verses,
+    });
+  }
+
+  results.sort((a, b) => b.score - a.score);
+  return results.slice(0, maxThemes);
 }
 
 // Corrector fonético ligero para errores frecuentes de ASR en eco de iglesia
