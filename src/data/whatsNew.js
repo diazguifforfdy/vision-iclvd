@@ -1,23 +1,22 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.9.0',
-  titulo: 'Vision ICLVD v1.9.0',
-  subtitulo: 'Sección Dedicada Copiloto IA, Puntos Relevantes en el Resumen del Culto, Etiqueta Flotante en Alabanzas y Fix en Pexels · Unsplash',
+  version: '1.9.1',
+  titulo: 'Vision ICLVD v1.9.1',
+  subtitulo: 'Escala Adaptativa de Cabina, Estrofas de 2 Versos, Versículos Segmentados, Bilingüe Palabra × Palabra y Copiloto IA de Baja Latencia',
   puedesHacer: [
-    'Usar la nueva sección lateral Copiloto IA con las 3 columnas limpias a altura completa (sin tapar Alabanzas, Biblia ni Multimedia) y con control compacto IA en la barra superior.',
-    'Elegir la potencia del motor Whisper IA Local (Ligero 39 MB / Preciso 75 MB / Pro 240 MB), con corte inteligente por pausas naturales, corrector fonético bíblico y modo Todo / Alabanza / Predicación / Oración.',
-    'Ver la transcripción del culto y los Puntos Relevantes detectados automáticamente dentro de «Resumen» (listos para pasar a Notas Clave, PDF A4 y WhatsApp).',
-    'Abrir el buscador Pexels · Unsplash para descargar fotos HD, videos en bucle y mapas bíblicos directo a tus carpetas o usarlos de fondo al instante.',
-    'Ver la etiqueta discreta de Estrofa / Coro / Puente flotando en el margen superior del proyector sin reducir en nada el tamaño gigante de las letras.',
+    'Ajustar la escala de la interfaz de cabina en Ajustes (Auto / 85% / 90% / 95% / 100%) para adaptarse a cualquier resolución o escalado de Windows sin afectar el proyector.',
+    'Proyectar alabanzas largas divididas automáticamente en bloques legibles de 2 versos y segmentar versículos bíblicos largos en párrafos cortos ordenados (1/2, 2/2...).',
+    'Activar en Biblia Bilingüe el modo Palabra × Palabra (ES arriba / EN debajo en mayúsculas con tipografía diferenciada).',
+    'Usar el Copiloto IA con baja latencia (PCM 16 kHz directo), perfiles claros (Voz con supresión de ruido vs. Alabanza/Mixto), Auto-Enfoque con botones Sig. vers. / Abrir Párrafo y Temas Conectados (Biblia ↔ Folletos).',
   ],
   correcciones: [
-    'Corregido el problema por el cual el buscador Pexels · Unsplash no se abría desde Multimedia.',
-    'Eliminados los falsos positivos del Copiloto IA durante momentos de oración gracias al detector de oración y selector de etapa del culto.',
+    'Eliminado el campo redundante de filtro de libros en la vista de Biblia, dejando la búsqueda general limpia.',
+    'Corregida la navegación directa desde Copiloto IA hacia versículos exactos y párrafos de folletos.',
   ],
   tenEnCuenta: [
-    'El Copiloto IA sigue escuchando en segundo plano aunque cambies entre Alabanzas, Biblia o Fondos.',
-    'Si deseas mayor precisión en español con eco de iglesia, selecciona "Preciso (~75 MB)" o "Pro (~240 MB)" en Ajustes IA dentro de Copiloto IA.',
+    'El Auto-Enfoque y la opción "Ir a vista al detectar" del Copiloto IA pueden pausarse o activarse en cualquier momento para respetar el control manual del operador.',
+    'La división de estrofas, segmentación de versículos y modo bilingüe actúan en la capa de presentación sin alterar los textos originales.',
   ],
 };
 
