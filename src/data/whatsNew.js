@@ -1,22 +1,22 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.9.1',
-  titulo: 'Vision ICLVD v1.9.1',
-  subtitulo: 'Escala Adaptativa de Cabina, Estrofas de 2 Versos, Versículos Segmentados, Bilingüe Palabra × Palabra y Copiloto IA de Baja Latencia',
+  version: '1.9.2',
+  titulo: 'Vision ICLVD v1.9.2',
+  subtitulo: 'Motor de Voz en Vivo Optimizado, Perfiles DSP en Caliente y Adaptación Automática por Equipo',
   puedesHacer: [
-    'Ajustar la escala de la interfaz de cabina en Ajustes (Auto / 85% / 90% / 95% / 100%) para adaptarse a cualquier resolución o escalado de Windows sin afectar el proyector.',
-    'Proyectar alabanzas largas divididas automáticamente en bloques legibles de 2 versos y segmentar versículos bíblicos largos en párrafos cortos ordenados (1/2, 2/2...).',
-    'Activar en Biblia Bilingüe el modo Palabra × Palabra (ES arriba / EN debajo en mayúsculas con tipografía diferenciada).',
-    'Usar el Copiloto IA con baja latencia (PCM 16 kHz directo), perfiles claros (Voz con supresión de ruido vs. Alabanza/Mixto), Auto-Enfoque con botones Sig. vers. / Abrir Párrafo y Temas Conectados (Biblia ↔ Folletos).',
+    'Detectar citas bíblicas y frases con menor latencia gracias a la captura PCM 16 kHz interactiva, recorte de silencios, traslape de bordes y decodificación rápida en Whisper IA local.',
+    'Alternar en caliente entre los perfiles Voz (Sin ruido: filtro vocal 95–7600 Hz + compresor) y Alabanza / Mixto (audio abierto para instrumentos y canto) sin detener manualmente el Copiloto.',
+    'Usar Potencia IA en modo Auto · Adaptativo según equipo, que selecciona automáticamente whisper-tiny en PCs básicos y whisper-base en equipos avanzados, mostrando la latencia real (⚡ ms).',
+    'Conservar la escala adaptativa de cabina (Auto / 85% / 90% / 95% / 100%), estrofas de 2 versos, versículos segmentados y Biblia Bilingüe Palabra × Palabra.',
   ],
   correcciones: [
-    'Eliminado el campo redundante de filtro de libros en la vista de Biblia, dejando la búsqueda general limpia.',
-    'Corregida la navegación directa desde Copiloto IA hacia versículos exactos y párrafos de folletos.',
+    'Eliminada la demora extra de debounce al analizar fragmentos finales transcritos y descartados en 0 ms los silencios o alucinaciones residuales de Whisper.',
+    'Pre-calentamiento silencioso del modelo Whisper cuando ya existe en caché local para responder desde la primera frase en modo 100% offline.',
   ],
   tenEnCuenta: [
-    'El Auto-Enfoque y la opción "Ir a vista al detectar" del Copiloto IA pueden pausarse o activarse en cualquier momento para respetar el control manual del operador.',
-    'La división de estrofas, segmentación de versículos y modo bilingüe actúan en la capa de presentación sin alterar los textos originales.',
+    'En modo Auto, si el procesador se satura durante el culto, el motor ajusta la ventana y cambia de base a tiny automáticamente para evitar retrasos acumulados.',
+    'El Auto-Enfoque y la opción "Ir a vista al detectar" siguen siendo pausables en cualquier momento para respetar el control manual del operador.',
   ],
 };
 

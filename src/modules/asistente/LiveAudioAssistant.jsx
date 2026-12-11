@@ -22,14 +22,17 @@ export const AUDIO_PROFILES = {
     id: 'voz',
     label: '🎙️ Voz / Predicación',
     shortLabel: 'Voz (Sin ruido)',
-    desc: 'Supresión de ruido + filtro de sala 90 Hz + detección ultrarrápida de citas bíblicas (1.3s–3.2s).',
+    desc: 'Supresión de ruido + filtro vocal (95–7600 Hz) + compresor de voz y corte rápido de citas (0.9s–2.3s).',
     noiseSuppression: true,
     echoCancellation: true,
     autoGainControl: true,
-    highpassHz: 90,
-    minMs: 1350,
-    maxMs: 3200,
-    silenceThreshold: 3.6,
+    highpassHz: 95,
+    lowpassHz: 7600,
+    compressor: true,
+    minMs: 900,
+    maxMs: 2300,
+    overlapMs: 260,
+    silenceThreshold: 3.8,
     silenceTicksNeeded: 2,
     vadEnergyPeak: 2.8,
   },
@@ -37,33 +40,89 @@ export const AUDIO_PROFILES = {
     id: 'mixto',
     label: '🎵 Alabanza / Culto Mixto',
     shortLabel: 'Alabanza / Mixto',
-    desc: 'Audio abierto sin supresión agresiva para captar instrumentos, cantos y coro congregacional (2.2s–4.4s).',
+    desc: 'Audio abierto sin supresión agresiva ni compresión dura para captar instrumentos y canto congregacional (1.65s–3.4s).',
     noiseSuppression: false,
     echoCancellation: false,
     autoGainControl: false,
     highpassHz: 0,
-    minMs: 2200,
-    maxMs: 4400,
+    lowpassHz: 0,
+    compressor: false,
+    minMs: 1650,
+    maxMs: 3400,
+    overlapMs: 320,
     silenceThreshold: 2.2,
     silenceTicksNeeded: 3,
     vadEnergyPeak: 2.0,
   },
 };
 
-const LOCAL_IA_MODELS = {
+export const LOCAL_IA_MODELS = {
+  auto: {
+    id: 'auto',
+    label: 'Auto · Adaptativo según equipo',
+  },
   tiny: {
     id: 'Xenova/whisper-tiny',
-    label: 'Ligero · Rápido (~39 MB)',
+    label: 'Ligero · Rápido (~39 MB · Equipos básicos)',
   },
   base: {
     id: 'Xenova/whisper-base',
-    label: 'Preciso · Equilibrado (~75 MB)',
+    label: 'Preciso · Equilibrado (~75 MB · Equipos medios/avanzados)',
   },
   small: {
     id: 'Xenova/whisper-small',
-    label: 'Pro · Alta Precisión Español (~240 MB)',
+    label: 'Pro · Alta Precisión Español (~240 MB · Equipos potentes)',
   },
 };
+
+export function detectHardwareTier(nav = typeof navigator !== 'undefined' ? navigator : null) {
+  const cores = Number(nav?.hardwareConcurrency) || 4;
+  const memory = Number(nav?.deviceMemory) || 0;
+  if (cores <= 4 || (memory > 0 && memory <= 4)) {
+    return 'tiny';
+  }
+  return 'base';
+}
+
+export function computeAdaptiveWindow(profile, avgRtf = 0) {
+  const baseMin = profile?.minMs || 900;
+  const baseMax = profile?.maxMs || 2300;
+  if (!avgRtf || avgRtf <= 0) {
+    return { minMs: baseMin, maxMs: baseMax };
+  }
+  // Equipo rápido: acorta ligeramente la ventana para detectar citas antes
+  if (avgRtf <= 0.42) {
+    return {
+      minMs: Math.max(720, Math.round(baseMin * 0.88)),
+      maxMs: Math.max(1850, Math.round(baseMax * 0.88)),
+    };
+  }
+  // Equipo básico / cargado: amplía levemente para evitar acumulación en cola
+  if (avgRtf >= 0.82) {
+    return {
+      minMs: Math.round(baseMin * 1.18),
+      maxMs: Math.round(baseMax * 1.18),
+    };
+  }
+  return { minMs: baseMin, maxMs: baseMax };
+}
+
+export function trimSilence16k(pcm, threshold = 0.0085, padSamples = 880) {
+  if (!pcm || pcm.length === 0) return new Float32Array(0);
+  let start = 0;
+  while (start < pcm.length && Math.abs(pcm[start]) < threshold) {
+    start += 1;
+  }
+  if (start >= pcm.length) return new Float32Array(0);
+
+  let end = pcm.length - 1;
+  while (end > start && Math.abs(pcm[end]) < threshold) {
+    end -= 1;
+  }
+  const lo = Math.max(0, start - padSamples);
+  const hi = Math.min(pcm.length, end + 1 + padSamples);
+  return lo === 0 && hi === pcm.length ? pcm : pcm.slice(lo, hi);
+}
 
 const WHISPER_PRESETS = {
   local: {
@@ -83,7 +142,7 @@ const WHISPER_PRESETS = {
   },
 };
 
-function resampleTo16k(floatChunks, inputSampleRate) {
+export function resampleTo16k(floatChunks, inputSampleRate) {
   if (!floatChunks || floatChunks.length === 0) return new Float32Array(0);
   let totalLen = 0;
   for (const c of floatChunks) totalLen += c.length;
@@ -218,10 +277,15 @@ export default function LiveAudioAssistant({
   const [sourceMode, setSourceMode] = useState(savedCfg.sourceMode || 'mic'); // 'system' | 'mic'
   const [sttMode, setSttMode] = useState(savedCfg.sttMode === 'whisper' ? 'whisper' : 'local-ia');
   const [localModelTier, setLocalModelTier] = useState(
-    LOCAL_IA_MODELS[savedCfg.localModelTier] ? savedCfg.localModelTier : 'base'
+    LOCAL_IA_MODELS[savedCfg.localModelTier] ? savedCfg.localModelTier : 'auto'
   );
+  const [resolvedAutoTier, setResolvedAutoTier] = useState(() => detectHardwareTier());
+  const [lastLatencyMs, setLastLatencyMs] = useState(0);
   const [localModelProgress, setLocalModelProgress] = useState(null);
   const [localModelReady, setLocalModelReady] = useState(false);
+
+  const effectiveTierKey = localModelTier === 'auto' ? resolvedAutoTier : localModelTier;
+  const effectiveModelMeta = LOCAL_IA_MODELS[effectiveTierKey] || LOCAL_IA_MODELS.tiny;
 
   const [whisperPreset, setWhisperPreset] = useState(savedCfg.whisperPreset || 'groq');
   const [whisperEndpoint, setWhisperEndpoint] = useState(
@@ -260,9 +324,12 @@ export default function LiveAudioAssistant({
   const analyserRef = useRef(null);
   const processorRef = useRef(null);
   const pcmBufferRef = useRef([]);
+  const pcmTailRef = useRef(null);
   const pcmStartAtRef = useRef(0);
   const pcmSilenceTicksRef = useRef(0);
   const queuedPcmRef = useRef(null);
+  const avgRtfRef = useRef(0);
+  const slowRtfStreakRef = useRef(0);
   const rafRef = useRef(null);
   const speechRef = useRef(null);
   const recorderCheckRef = useRef(null);
@@ -326,12 +393,6 @@ export default function LiveAudioAssistant({
     }
   };
 
-  // Al cambiar etapa rápida entre Alabanza y Predicación, ajusta automáticamente el perfil recomendado
-  const handleSelectPhase = (phaseId) => {
-    setServicePhase(phaseId);
-    if (phaseId === 'alabanza') setAudioProfile('mixto');
-    else if (phaseId === 'predicacion') setAudioProfile('voz');
-  };
 
   const pauseFocusOnManualScroll = () => {
     if (autoFocusEnabled) {
@@ -569,15 +630,15 @@ export default function LiveAudioAssistant({
     onNotify,
   ]);
 
-  // Disparo rápido de análisis: 0 ms si hay patrón de cita/capítulo, 70 ms para voz continua
+  // Disparo inmediato (0 ms) para bloques transcritos finales; debounce ligero (45 ms) solo durante interimText
   useEffect(() => {
     const combined = `${transcript} ${interimText}`.trim();
     if (!combined) return;
-    const looksLikeExplicitCitation = /\b\d{1,3}\s*[:y]\s*\d{1,3}\b|\b(?:capitulo|verso|versiculo|san\s+juan|apocalipsis|genesis|salmos|isaias|mateo|romanos|hebreos)\b/i.test(
-      combined.slice(-120)
-    );
-    const delay = looksLikeExplicitCitation ? 15 : 70;
-    const t = setTimeout(() => analyzeTranscript(combined), delay);
+    if (!interimText) {
+      analyzeTranscript(combined);
+      return undefined;
+    }
+    const t = setTimeout(() => analyzeTranscript(combined), 45);
     return () => clearTimeout(t);
   }, [transcript, interimText, analyzeTranscript]);
 
@@ -611,6 +672,7 @@ export default function LiveAudioAssistant({
     currentEnergyRef.current = 0;
     peakEnergyRef.current = 0;
     pcmBufferRef.current = [];
+    pcmTailRef.current = null;
     queuedPcmRef.current = null;
     setInterimText('');
     setStatusText('En espera');
@@ -672,7 +734,11 @@ export default function LiveAudioAssistant({
         const resolver = localPendingRef.current.get(msg.id);
         if (resolver) {
           localPendingRef.current.delete(msg.id);
-          resolver.resolve(msg.text || '');
+          resolver.resolve({
+            text: msg.text || '',
+            inferenceMs: Number(msg.inferenceMs) || 0,
+            audioMs: Number(msg.audioMs) || 0,
+          });
         }
       } else if (msg.type === 'error') {
         if (msg.id && localPendingRef.current.has(msg.id)) {
@@ -688,6 +754,22 @@ export default function LiveAudioAssistant({
     return worker;
   }, [audioProfile]);
 
+  // Pre-calienta el modelo Whisper en segundo plano si ya está en caché local (elimina latencia inicial offline)
+  useEffect(() => {
+    if (sttMode !== 'local-ia' || typeof Worker === 'undefined' || typeof caches === 'undefined') return;
+    let cancelled = false;
+    caches.has('transformers-cache').then((hasCache) => {
+      if (!cancelled && hasCache) {
+        try {
+          ensureLocalWorker().postMessage({ type: 'warmup', model: effectiveModelMeta.id });
+        } catch { /* ignore */ }
+      }
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [sttMode, effectiveModelMeta.id, ensureLocalWorker]);
+
   const sendPcmToWorker = useCallback((pcmFloat32, lang, modelId) => {
     const worker = ensureLocalWorker();
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -700,16 +782,20 @@ export default function LiveAudioAssistant({
     });
   }, [ensureLocalWorker]);
 
-  // Captura directa PCM 16 kHz para Whisper IA Local (sin demora de MediaRecorder/decodeAudioData + cola de 1 pendiente)
-  const startDirectPcmLoop = useCallback((ctx, inputNode) => {
-    const modelMeta = LOCAL_IA_MODELS[localModelTier] || LOCAL_IA_MODELS.base;
-    const prof = AUDIO_PROFILES[audioProfile] || AUDIO_PROFILES.voz;
+  // Captura directa PCM 16 kHz con recorte de silencios, traslape de borde y adaptación ligera según CPU
+  const startDirectPcmLoop = useCallback((ctx, inputNode, activeProfId = audioProfile) => {
+    const prof = AUDIO_PROFILES[activeProfId] || AUDIO_PROFILES.voz;
     const worker = ensureLocalWorker();
-    setLocalModelReady(false);
-    setStatusText(`Preparando ${modelMeta.label}...`);
-    worker.postMessage({ type: 'warmup', model: modelMeta.id });
+    if (localModelReady) {
+      setStatusText(`Escuchando (${prof.shortLabel})`);
+    } else {
+      setStatusText(`Preparando ${effectiveModelMeta.label.split('·')[0].trim()}...`);
+    }
+    worker.postMessage({ type: 'warmup', model: effectiveModelMeta.id });
 
-    const processor = ctx.createScriptProcessor(4096, 1, 1);
+    // 2048 muestras a 16 kHz = 128 ms por callback (menor latencia de detección de pausa)
+    const bufferSize = ctx.sampleRate <= 24000 ? 2048 : 4096;
+    const processor = ctx.createScriptProcessor(bufferSize, 1, 1);
     const silentGain = ctx.createGain();
     silentGain.gain.value = 0;
 
@@ -719,22 +805,45 @@ export default function LiveAudioAssistant({
     processorRef.current = processor;
 
     pcmBufferRef.current = [];
+    pcmTailRef.current = null;
     pcmStartAtRef.current = Date.now();
     pcmSilenceTicksRef.current = 0;
 
     const flushPcmBuffer = async (pcmFloat32) => {
-      if (!pcmFloat32 || pcmFloat32.length < 4800) return;
+      const trimmed = trimSilence16k(pcmFloat32);
+      if (!trimmed || trimmed.length < 3600) return;
       if (localBusyRef.current) {
-        // Guarda el último bloque de audio en lugar de descartarlo si la IA aún procesa el anterior
-        queuedPcmRef.current = pcmFloat32;
+        // Mantiene el último segmento pendiente sin apilar cola infinita en equipos básicos
+        queuedPcmRef.current = trimmed;
         return;
       }
       localBusyRef.current = true;
       try {
-        let nextPcm = pcmFloat32;
+        let nextPcm = trimmed;
         while (nextPcm && listeningRef.current) {
-          const rawChunk = await sendPcmToWorker(nextPcm, language, modelMeta.id);
-          const chunk = correctChurchSpeech(rawChunk);
+          const currentTierKey = localModelTier === 'auto' ? resolvedAutoTier : localModelTier;
+          const currentModelId = (LOCAL_IA_MODELS[currentTierKey] || LOCAL_IA_MODELS.tiny).id;
+
+          const res = await sendPcmToWorker(nextPcm, language, currentModelId);
+          if (res.inferenceMs > 0) {
+            setLastLatencyMs(res.inferenceMs);
+            if (res.audioMs >= 650) {
+              const rtf = res.inferenceMs / res.audioMs;
+              avgRtfRef.current = avgRtfRef.current > 0 ? avgRtfRef.current * 0.65 + rtf * 0.35 : rtf;
+              // En modo Auto, si el CPU tarda casi más que el tiempo real en 'base', baja a 'tiny' automáticamente
+              if (localModelTier === 'auto' && currentTierKey === 'base' && rtf > 0.92) {
+                slowRtfStreakRef.current += 1;
+                if (slowRtfStreakRef.current >= 2) {
+                  slowRtfStreakRef.current = 0;
+                  setResolvedAutoTier('tiny');
+                }
+              } else {
+                slowRtfStreakRef.current = 0;
+              }
+            }
+          }
+
+          const chunk = correctChurchSpeech(res.text);
           if (chunk) {
             setTranscript((prev) => `${prev} ${chunk}`.trim().slice(-2400));
             setCapturedCount((c) => c + 1);
@@ -756,7 +865,6 @@ export default function LiveAudioAssistant({
       const channelData = ev.inputBuffer.getChannelData(0);
       pcmBufferRef.current.push(new Float32Array(channelData));
 
-      // Cálculo ligero de RMS instantáneo
       let sq = 0;
       for (let i = 0; i < channelData.length; i += 4) sq += channelData[i] * channelData[i];
       const rms = Math.sqrt(sq / (channelData.length / 4)) * 260;
@@ -765,13 +873,16 @@ export default function LiveAudioAssistant({
       else pcmSilenceTicksRef.current = 0;
 
       const elapsed = Date.now() - pcmStartAtRef.current;
-      const shouldFlush =
-        (elapsed >= prof.minMs && pcmSilenceTicksRef.current >= prof.silenceTicksNeeded) ||
-        elapsed >= prof.maxMs;
+      const { minMs, maxMs } = computeAdaptiveWindow(prof, avgRtfRef.current);
+      const hitSilencePause = elapsed >= minMs && pcmSilenceTicksRef.current >= prof.silenceTicksNeeded;
+      const hitMaxWindow = elapsed >= maxMs;
 
-      if (shouldFlush) {
+      if (hitSilencePause || hitMaxWindow) {
         const hadVoice = peakEnergyRef.current >= prof.vadEnergyPeak;
-        const segments = pcmBufferRef.current;
+        const segments = pcmTailRef.current
+          ? [pcmTailRef.current, ...pcmBufferRef.current]
+          : pcmBufferRef.current;
+
         pcmBufferRef.current = [];
         pcmStartAtRef.current = Date.now();
         pcmSilenceTicksRef.current = 0;
@@ -779,11 +890,30 @@ export default function LiveAudioAssistant({
 
         if (hadVoice && segments.length > 0) {
           const pcm16k = resampleTo16k(segments, ctx.sampleRate);
+          // Si cortó por tope de ventana (mitad de frase), conserva cola de traslape para no partir nombres de libros
+          if (hitMaxWindow && !hitSilencePause && prof.overlapMs > 0) {
+            const overlapSamples = Math.min(pcm16k.length, Math.round((prof.overlapMs / 1000) * 16000));
+            pcmTailRef.current = overlapSamples > 0 ? pcm16k.slice(-overlapSamples) : null;
+          } else {
+            pcmTailRef.current = null;
+          }
           flushPcmBuffer(pcm16k);
+        } else {
+          pcmTailRef.current = null;
         }
       }
     };
-  }, [localModelTier, audioProfile, language, ensureLocalWorker, sendPcmToWorker, onTranscriptChunk]);
+  }, [
+    audioProfile,
+    localModelTier,
+    resolvedAutoTier,
+    effectiveModelMeta,
+    localModelReady,
+    language,
+    ensureLocalWorker,
+    sendPcmToWorker,
+    onTranscriptChunk,
+  ]);
 
   // Ciclo para Whisper Cloud (Groq / OpenAI) adaptado al perfil de escucha activo
   const startCloudWhisperLoop = useCallback((audioStream) => {
@@ -920,10 +1050,14 @@ export default function LiveAudioAssistant({
     try { rec.start(); } catch { /* ignore */ }
   }, [language, onTranscriptChunk]);
 
-  const startListening = useCallback(async () => {
+  const startListening = useCallback(async (profileOverride = null) => {
+    const activeProfId =
+      typeof profileOverride === 'string' && AUDIO_PROFILES[profileOverride]
+        ? profileOverride
+        : audioProfile;
     try {
       setStatusText('Conectando audio...');
-      const prof = AUDIO_PROFILES[audioProfile] || AUDIO_PROFILES.voz;
+      const prof = AUDIO_PROFILES[activeProfId] || AUDIO_PROFILES.voz;
       let rawStream;
 
       if (sourceMode === 'system') {
@@ -945,6 +1079,7 @@ export default function LiveAudioAssistant({
           echoCancellation: prof.echoCancellation,
           autoGainControl: prof.autoGainControl,
           channelCount: 1,
+          sampleRate: 16000,
         };
         rawStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint, video: false });
       }
@@ -955,19 +1090,44 @@ export default function LiveAudioAssistant({
       refreshDevices();
 
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      const ctx = new AudioCtx();
+      let ctx;
+      try {
+        ctx = new AudioCtx({ sampleRate: 16000, latencyHint: 'interactive' });
+      } catch {
+        ctx = new AudioCtx();
+      }
       audioCtxRef.current = ctx;
       const source = ctx.createMediaStreamSource(rawStream);
 
-      // Cadena DSP según perfil: en Voz aplica filtro paso-alto 90 Hz para limpiar retumbo y ruido grave
+      // Cadena DSP diferenciada por perfil:
+      // - Voz/Predicación: paso-alto 95 Hz + paso-bajo 7600 Hz + compresor vocal suave
+      // - Alabanza/Mixto: paso directo sin compresión agresiva para conservar instrumentos y coro
       let captureNode = source;
       if (prof.highpassHz > 0) {
         const hp = ctx.createBiquadFilter();
         hp.type = 'highpass';
         hp.frequency.value = prof.highpassHz;
         hp.Q.value = 0.7;
-        source.connect(hp);
+        captureNode.connect(hp);
         captureNode = hp;
+      }
+      if (prof.lowpassHz > 0 && ctx.sampleRate > prof.lowpassHz * 2) {
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = prof.lowpassHz;
+        lp.Q.value = 0.7;
+        captureNode.connect(lp);
+        captureNode = lp;
+      }
+      if (prof.compressor && typeof ctx.createDynamicsCompressor === 'function') {
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -24;
+        comp.knee.value = 18;
+        comp.ratio.value = 3.2;
+        comp.attack.value = 0.004;
+        comp.release.value = 0.14;
+        captureNode.connect(comp);
+        captureNode = comp;
       }
 
       const analyser = ctx.createAnalyser();
@@ -990,7 +1150,7 @@ export default function LiveAudioAssistant({
       rafRef.current = requestAnimationFrame(tick);
 
       if (sttMode === 'local-ia') {
-        startDirectPcmLoop(ctx, captureNode);
+        startDirectPcmLoop(ctx, captureNode, activeProfId);
       } else if (sttMode === 'whisper') {
         setStatusText(`Escuchando (${prof.shortLabel} · Cloud)`);
         startCloudWhisperLoop(rawStream);
@@ -1017,12 +1177,31 @@ export default function LiveAudioAssistant({
     onNotify,
   ]);
 
+  // Permite cambiar entre Voz (Sin ruido) y Alabanza / Mixto incluso en caliente mientras escucha
+  const handleSelectAudioProfile = useCallback((nextProfId) => {
+    if (!AUDIO_PROFILES[nextProfId] || nextProfId === audioProfile) return;
+    setAudioProfile(nextProfId);
+    if (listeningRef.current && sourceMode !== 'system') {
+      stopListening();
+      setTimeout(() => {
+        startListening(nextProfId);
+      }, 60);
+    }
+  }, [audioProfile, sourceMode, stopListening, startListening]);
+
+  // Al cambiar etapa rápida entre Alabanza y Predicación, sincroniza también el perfil de escucha en vivo
+  const handleSelectPhase = useCallback((phaseId) => {
+    setServicePhase(phaseId);
+    if (phaseId === 'alabanza') handleSelectAudioProfile('mixto');
+    else if (phaseId === 'predicacion') handleSelectAudioProfile('voz');
+  }, [handleSelectAudioProfile]);
+
   // Expone toggle rápido para la barra superior de App.jsx
   useEffect(() => {
     if (controlRef) {
       controlRef.current = {
         toggle: () => (listeningRef.current ? stopListening() : startListening()),
-        start: startListening,
+        start: () => startListening(),
         stop: stopListening,
       };
     }
@@ -1085,7 +1264,7 @@ export default function LiveAudioAssistant({
       <div className="px-5 py-3 border-b border-white/[0.08] bg-white/[0.02] flex flex-wrap items-center gap-2.5 text-xs shrink-0">
         <button
           type="button"
-          onClick={listening ? stopListening : startListening}
+          onClick={listening ? stopListening : () => startListening()}
           className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl font-bold transition border ${
             listening
               ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 shadow-[0_0_16px_rgba(16,185,129,0.2)]'
@@ -1105,9 +1284,13 @@ export default function LiveAudioAssistant({
             <button
               key={prof.id}
               type="button"
-              disabled={listening}
-              onClick={() => setAudioProfile(prof.id)}
-              title={listening ? `${prof.desc} (Detén y reinicia para cambiar perfil de micrófono)` : prof.desc}
+              disabled={listening && sourceMode === 'system'}
+              onClick={() => handleSelectAudioProfile(prof.id)}
+              title={
+                listening && sourceMode === 'system'
+                  ? `${prof.desc} (En audio del sistema detén y reinicia para cambiar)`
+                  : prof.desc
+              }
               className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition ${
                 audioProfile === prof.id
                   ? prof.id === 'voz'
@@ -1218,10 +1401,19 @@ export default function LiveAudioAssistant({
         </button>
       </div>
 
-      {/* Estado / Temas / Salto automático opcional */}
+      {/* Estado / Latencia IA / Temas / Salto automático opcional */}
       <div className="px-5 py-2 border-b border-white/[0.06] bg-white/[0.012] flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
         <div className="flex items-center gap-2 overflow-hidden min-w-0">
           <span className="text-zinc-400 shrink-0">{statusText}</span>
+          {sttMode === 'local-ia' && (listening || lastLatencyMs > 0) && (
+            <span
+              className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/30 text-sky-200 text-[10px] font-mono shrink-0"
+              title="Modelo Whisper activo y tiempo de transcripción del último fragmento"
+            >
+              {localModelTier === 'auto' ? `Auto→${effectiveTierKey.toUpperCase()}` : effectiveTierKey.toUpperCase()}
+              {lastLatencyMs > 0 ? ` · ⚡ ${lastLatencyMs} ms` : ''}
+            </span>
+          )}
           {prayerDetected && (
             <span className="px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-500/40 text-purple-200 text-[10px] font-bold shrink-0">
               🙏 Oración detectada (sugerencias pausadas)
@@ -1344,8 +1536,15 @@ export default function LiveAudioAssistant({
           {sttMode === 'local-ia' && (
             <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-200">
               <span>
-                <strong>IA Local Directa ({LOCAL_IA_MODELS[localModelTier]?.label}):</strong> Captura PCM 16 kHz directa para responder en cuanto el predicador nombra la cita.
-                {localModelReady ? ' Modelo cargado y listo.' : ' Primera vez descarga una sola vez.'}
+                <strong>
+                  IA Local Directa (
+                  {localModelTier === 'auto'
+                    ? `Auto → ${effectiveTierKey.toUpperCase()} (${effectiveModelMeta.id})`
+                    : LOCAL_IA_MODELS[localModelTier]?.label}
+                  ):
+                </strong>{' '}
+                Captura PCM 16 kHz directa con recorte de silencios y decodificación rápida para responder apenas se nombra la cita.
+                {localModelReady ? ' Modelo cargado y listo (100% offline).' : ' Primera vez descarga una sola vez y queda offline.'}
               </span>
               {localModelProgress && (
                 <div className="flex items-center gap-2 min-w-[180px]">

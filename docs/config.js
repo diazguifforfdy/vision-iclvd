@@ -11,12 +11,12 @@ window.VISION_CONFIG = {
 
   // Versión de respaldo si GitHub API alcanza límite de consultas en la red del visitante
   fallbackRelease: {
-    tag: 'v1.9.1',
-    name: 'Vision ICLVD v1.9.1 — Escala Adaptativa, Estrofas de 2 Versos, Bilingüe Palabra × Palabra y Copiloto IA Rápido',
-    date: '2026-12-08',
+    tag: 'v1.9.2',
+    name: 'Vision ICLVD v1.9.2 — Motor de Voz Optimizado, Perfiles DSP en Caliente y Adaptación por Equipo',
+    date: '2026-12-10',
     sizeMB: '150.0 MB',
     downloadUrl:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/latest/download/Vision-ICLVD-Setup-1.9.1.exe',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/latest/download/Vision-ICLVD-Setup-1.9.2.exe',
     releaseUrl:
       'https://github.com/diazguifforfdy/vision-iclvd/releases/latest',
   },
