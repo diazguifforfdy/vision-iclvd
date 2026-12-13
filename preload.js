@@ -110,7 +110,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
     contenido: (mensajeId) => ipcRenderer.invoke('mensajes:contenido', mensajeId),
     lista: (anio) => ipcRenderer.invoke('mensajes:lista', anio),
     status: () => ipcRenderer.invoke('mensajes:status'),
-    reload: () => ipcRenderer.invoke('mensajes:reload'),
-    importDb: () => ipcRenderer.invoke('mensajes:import-db'),
+    reload: () =>
+      ipcRenderer.invoke('mensajes:reload').then((res) => {
+        if (res?.ok && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('iclvd:mensajes-updated'));
+        }
+        return res;
+      }),
+    importDb: () =>
+      ipcRenderer.invoke('mensajes:import-db').then((res) => {
+        if (res?.ok && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('iclvd:mensajes-updated'));
+        }
+        return res;
+      }),
+    onUpdated: (callback) => onChannel('mensajes:updated', callback),
   },
 });

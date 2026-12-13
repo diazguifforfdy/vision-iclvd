@@ -1,22 +1,22 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.9.2',
-  titulo: 'Vision ICLVD v1.9.2',
-  subtitulo: 'Motor de Voz en Vivo Optimizado, Perfiles DSP en Caliente y Adaptación Automática por Equipo',
+  version: '1.9.3',
+  titulo: 'Vision ICLVD v1.9.3',
+  subtitulo: 'Índice Local Normalizado y Auto-Actualizable para Copiloto IA (Biblia, Alabanzas, Folletos y Vocabulario)',
   puedesHacer: [
-    'Detectar citas bíblicas y frases con menor latencia gracias a la captura PCM 16 kHz interactiva, recorte de silencios, traslape de bordes y decodificación rápida en Whisper IA local.',
-    'Alternar en caliente entre los perfiles Voz (Sin ruido: filtro vocal 95–7600 Hz + compresor) y Alabanza / Mixto (audio abierto para instrumentos y canto) sin detener manualmente el Copiloto.',
-    'Usar Potencia IA en modo Auto · Adaptativo según equipo, que selecciona automáticamente whisper-tiny en PCs básicos y whisper-base en equipos avanzados, mostrando la latencia real (⚡ ms).',
-    'Conservar la escala adaptativa de cabina (Auto / 85% / 90% / 95% / 100%), estrofas de 2 versos, versículos segmentados y Biblia Bilingüe Palabra × Palabra.',
+    'Consultar citas bíblicas, lectura en vivo, alabanzas y títulos/códigos de folletos en < 1 ms gracias al índice local normalizado en memoria sin duplicar las fuentes de verdad.',
+    'Editar, agregar o importar alabanzas y bases de folletos (mensajes.db) mientras el índice del Copiloto se sincroniza automáticamente en segundo plano sin congelar equipos básicos.',
+    'Aprovechar el vocabulario doctrinal y bíblico indexado para corregir automáticamente distorsiones fonéticas frecuentes del reconocimiento de voz y mejorar la detección de temas.',
+    'Ver el estado de sincronización del índice local (versículos, cantos, folletos y términos) dentro de Ajustes IA en modo 100% offline.',
   ],
   correcciones: [
-    'Eliminada la demora extra de debounce al analizar fragmentos finales transcritos y descartados en 0 ms los silencios o alucinaciones residuales de Whisper.',
-    'Pre-calentamiento silencioso del modelo Whisper cuando ya existe en caché local para responder desde la primera frase en modo 100% offline.',
+    'Caché LRU de consultas FTS5 sobre mensajes.db que se invalida automáticamente al recargar o importar una nueva base de datos.',
+    'El Copiloto IA siempre consulta el catálogo completo de alabanzas aunque haya un himnario específico filtrado en cabina.',
   ],
   tenEnCuenta: [
-    'En modo Auto, si el procesador se satura durante el culto, el motor ajusta la ventana y cambia de base a tiny automáticamente para evitar retrasos acumulados.',
-    'El Auto-Enfoque y la opción "Ir a vista al detectar" siguen siendo pausables en cualquier momento para respetar el control manual del operador.',
+    'El índice se construye en segundo plano al iniciar y solo regenera las secciones cuya huella cambie, manteniendo bajo consumo de memoria en equipos básicos.',
+    'Todas las consultas del índice funcionan 100% offline sin reentrenar modelos de IA.',
   ],
 };
 

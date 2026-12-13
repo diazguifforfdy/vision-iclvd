@@ -1369,6 +1369,9 @@ ipcMain.handle('mensajes:reload', async () => {
   try {
     stopMensajesWorker();
     await startMensajesWorker();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('mensajes:updated', { ts: Date.now() });
+    }
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err.message || String(err) };
@@ -1401,6 +1404,9 @@ ipcMain.handle('mensajes:import-db', async () => {
     await fs.promises.mkdir(path.dirname(userMensajesDbPath), { recursive: true });
     await fs.promises.copyFile(src, userMensajesDbPath);
     await startMensajesWorker();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('mensajes:updated', { ts: Date.now() });
+    }
     return { ok: true, path: userMensajesDbPath };
   } catch (err) {
     return { error: err.message || String(err) };

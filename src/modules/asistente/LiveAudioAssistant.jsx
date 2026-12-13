@@ -4,16 +4,22 @@ import {
   Settings2, Trash2, Send, Volume2, Radio, Music, Zap, ExternalLink,
   AlertCircle, Cpu, ChevronLeft, ChevronRight, Link2, Crosshair,
 } from 'lucide-react';
-import {
-  detectBibleReferences,
-  extractSermonTopics,
-  correctChurchSpeech,
-  detectPrayerSpeech,
-  detectThematicConnections,
-} from './sermonDetector';
-import { detectSungSong, detectActiveStanzaIndex } from './autoFollowEngine';
+import { detectPrayerSpeech } from './sermonDetector';
+import { detectActiveStanzaIndex } from './autoFollowEngine';
 import { getEnglishBookName, getEnglishVerseAsync } from '../biblia/bilingualBible';
-import { suggestBible, matchLiveBibleReading } from '../../searchBible';
+import {
+  syncCopilotIndex,
+  invalidateCopilotMessagesIndex,
+  normalizeCopilotTranscript,
+  queryCopilotCitationsAndReading,
+  queryCopilotSongs,
+  queryCopilotThemes,
+  queryCopilotSemanticBible,
+  queryCopilotMessages,
+  matchSpokenMessages,
+  getCopilotIndexStats,
+  subscribeCopilotIndex,
+} from './copilotLocalIndex';
 
 const AUDIO_CFG_KEY = 'iclvd_live_audio_cfg_v1';
 
@@ -442,26 +448,52 @@ export default function LiveAudioAssistant({
     onStatusChange,
   ]);
 
-  // Analiza el texto recién transcrito y actualiza columnas + temas conectados (Biblia ↔ Folletos)
+  // Sincronización automática en segundo plano del índice local normalizado (Biblia + Alabanzas + Folletos + Vocabulario)
+  const [indexStats, setIndexStats] = useState(() => getCopilotIndexStats());
+
+  useEffect(() => subscribeCopilotIndex(setIndexStats), []);
+
+  useEffect(() => {
+    if (Array.isArray(bibliaData) && bibliaData.length > 0) {
+      syncCopilotIndex({ bibliaData });
+    }
+  }, [bibliaData]);
+
+  useEffect(() => {
+    syncCopilotIndex({ songs: allSongs || [] });
+  }, [allSongs]);
+
+  useEffect(() => {
+    syncCopilotIndex({ mensajesApi: window.electronAPI?.mensajes });
+
+    const handleMensajesUpdated = () => {
+      lastThemeQueryRef.current = '';
+      invalidateCopilotMessagesIndex(window.electronAPI?.mensajes);
+    };
+
+    const unsubIpc = window.electronAPI?.mensajes?.onUpdated?.(handleMensajesUpdated);
+    window.addEventListener('iclvd:mensajes-updated', handleMensajesUpdated);
+    return () => {
+      if (typeof unsubIpc === 'function') unsubIpc();
+      window.removeEventListener('iclvd:mensajes-updated', handleMensajesUpdated);
+    };
+  }, []);
+
+  // Analiza el texto recién transcrito consultando el índice local normalizado (Biblia, Alabanzas, Folletos y Vocabulario)
   const analyzeTranscript = useCallback(async (fullText) => {
-    const corrected = correctChurchSpeech(String(fullText || '').slice(-650));
+    const corrected = normalizeCopilotTranscript(String(fullText || '').slice(-650));
     if (!corrected) return;
 
     const isPrayerNow =
       servicePhase === 'oracion' || (servicePhase === 'todo' && detectPrayerSpeech(corrected));
     setPrayerDetected(isPrayerNow);
 
-    // 1) Referencias bíblicas explícitas + lectura bíblica en vivo
-    const explicitRefs = detectBibleReferences(corrected, bibliaData);
-    const liveReadingRefs =
-      servicePhase === 'alabanza' || isPrayerNow ? [] : matchLiveBibleReading(corrected, 3);
-
-    const combinedVerses = [...explicitRefs];
-    for (const r of liveReadingRefs) {
-      if (!combinedVerses.some((e) => e.ref === r.ref)) {
-        combinedVerses.push(r);
-      }
-    }
+    // 1) Referencias bíblicas explícitas (O(1) sobre índice) + lectura bíblica en vivo (índice invertido)
+    const { explicitRefs, liveReadingRefs, combinedVerses } = queryCopilotCitationsAndReading(
+      corrected,
+      bibliaData,
+      servicePhase !== 'alabanza' && !isPrayerNow
+    );
 
     // 2) Auto Biblia (proyección automática solo si operador eligió auto-biblia o auto-culto)
     const autoCandidate =
@@ -486,9 +518,9 @@ export default function LiveAudioAssistant({
       }
     }
 
-    // 3) Detección de Alabanza cantada (prioritaria si perfil es mixto o etapa alabanza/todo)
+    // 3) Detección de Alabanza cantada sobre índice incremental normalizado
     if (servicePhase !== 'predicacion' && !isPrayerNow && Array.isArray(allSongs) && allSongs.length > 0) {
-      const detectedSongs = detectSungSong(corrected, allSongs, 4);
+      const detectedSongs = queryCopilotSongs(corrected, allSongs, 4);
       setSongSuggestions(detectedSongs);
       if (detectedSongs[0]?.song) {
         const sKey = String(detectedSongs[0].song.id || detectedSongs[0].song.titulo || '');
@@ -532,12 +564,10 @@ export default function LiveAudioAssistant({
       return;
     }
 
-    // 5) Cruce Temático Biblia ↔ Folletos cuando el predicador desarrolla un tema sin citar
-    const detectedThemes = detectThematicConnections(corrected, bibliaData, 2);
-    const { keywords, query } = extractSermonTopics(corrected, 5);
+    // 5) Cruce Temático Biblia ↔ Folletos y extracción de términos ponderados por vocabulario indexado
+    const { detectedThemes, keywords, query } = queryCopilotThemes(corrected, bibliaData, 5, 2);
     setTopics(keywords);
 
-    // Enriquecer versículos con sugerencias del tema detectado o búsqueda semántica si aún hay espacio
     for (const th of detectedThemes) {
       for (const v of th.verses || []) {
         if (combinedVerses.length < 5 && !combinedVerses.some((e) => e.ref === v.ref)) {
@@ -549,7 +579,7 @@ export default function LiveAudioAssistant({
     const semanticQuery = query || detectedThemes[0]?.bibleQuery || '';
     if (semanticQuery && combinedVerses.length < 4 && (keywords.length >= 1 || detectedThemes.length > 0)) {
       try {
-        const semantic = suggestBible(semanticQuery, 4) || [];
+        const semantic = queryCopilotSemanticBible(semanticQuery, 4);
         for (const v of semantic) {
           const ref = `${v.libro} ${v.capitulo}:${v.numero}`;
           if (!combinedVerses.some((e) => e.ref === ref)) {
@@ -581,29 +611,31 @@ export default function LiveAudioAssistant({
       }
     }
 
-    // 6) Consulta a mensajes.db (FTS5 BM25) usando términos del tema + consulta doctrinal del cluster
+    // 6) Consulta de Folletos / Mensajes: títulos/códigos hablados desde índice local (< 1 ms) + FTS5 con caché LRU
     const primaryFolletoQuery = detectedThemes[0]?.folletoQuery || query;
-    const themeSig = `${detectedThemes.map((t) => t.id).join(',')}|${primaryFolletoQuery}`;
+    const directSpokenMsgs = matchSpokenMessages(corrected, 2);
+    const spokenSig = directSpokenMsgs.map((m) => m.id).join(',');
+    const themeSig = `${detectedThemes.map((t) => t.id).join(',')}|${primaryFolletoQuery}|${spokenSig}`;
     let loadedMessages = [];
 
-    if (primaryFolletoQuery && themeSig !== lastThemeQueryRef.current && window.electronAPI?.mensajes?.buscar) {
+    if ((primaryFolletoQuery || directSpokenMsgs.length > 0) && themeSig !== lastThemeQueryRef.current) {
       lastQueryRef.current = primaryFolletoQuery;
       lastThemeQueryRef.current = themeSig;
       try {
-        const res = await window.electronAPI.mensajes.buscar(primaryFolletoQuery);
-        if (Array.isArray(res)) {
-          const parrafos = res.filter((r) => r.tipo === 'parrafo' || r.texto_completo || r.snippet);
-          loadedMessages = (parrafos.length ? parrafos : res).slice(0, 4);
+        loadedMessages = await queryCopilotMessages({
+          transcript: corrected,
+          folletoQuery: primaryFolletoQuery,
+          mensajesApi: window.electronAPI?.mensajes,
+          limit: 4,
+        });
+        if (loadedMessages.length > 0) {
           setMessageSuggestions(loadedMessages);
-          if (loadedMessages[0]) {
-            const mKey = `${loadedMessages[0].mensaje_id || loadedMessages[0].id}-${loadedMessages[0].numero || 0}`;
-            setFocusedMsgId(mKey);
-          }
+          const mKey = `${loadedMessages[0].mensaje_id || loadedMessages[0].id}-${loadedMessages[0].numero || 0}`;
+          setFocusedMsgId(mKey);
         }
       } catch { /* ignore */ }
     }
 
-    // Actualizar panel de Temas Conectados (Biblia + Folletos en paralelo)
     if (detectedThemes.length > 0) {
       setThematicConnections(
         detectedThemes.map((th, idx) => ({
@@ -843,7 +875,7 @@ export default function LiveAudioAssistant({
             }
           }
 
-          const chunk = correctChurchSpeech(res.text);
+          const chunk = normalizeCopilotTranscript(res.text);
           if (chunk) {
             setTranscript((prev) => `${prev} ${chunk}`.trim().slice(-2400));
             setCapturedCount((c) => c + 1);
@@ -968,7 +1000,7 @@ export default function LiveAudioAssistant({
               language,
             });
             if (res && res.ok && res.text) {
-              const chunk = correctChurchSpeech(res.text);
+              const chunk = normalizeCopilotTranscript(res.text);
               if (chunk) {
                 setTranscript((prev) => `${prev} ${chunk}`.trim().slice(-2400));
                 setCapturedCount((c) => c + 1);
@@ -1026,7 +1058,7 @@ export default function LiveAudioAssistant({
       }
       if (interim.trim()) setInterimText(interim.trim());
       if (finals.trim()) {
-        const cleanFinal = correctChurchSpeech(finals);
+        const cleanFinal = normalizeCopilotTranscript(finals);
         setInterimText('');
         setTranscript((prev) => `${prev} ${cleanFinal}`.trim().slice(-2400));
         setCapturedCount((c) => c + 1);
@@ -1211,7 +1243,7 @@ export default function LiveAudioAssistant({
     e.preventDefault();
     const val = manualInput.trim();
     if (!val) return;
-    const clean = correctChurchSpeech(val);
+    const clean = normalizeCopilotTranscript(val);
     setTranscript((prev) => `${prev} ${clean}`.trim().slice(-2400));
     setCapturedCount((c) => c + 1);
     onTranscriptChunk?.(clean);
@@ -1529,8 +1561,17 @@ export default function LiveAudioAssistant({
             </label>
           </div>
 
-          <div className="text-[11px] text-sky-200/85 bg-sky-500/10 border border-sky-500/25 rounded-xl px-3 py-2">
-            <strong>Perfil activo — {activeProfileMeta.label}:</strong> {activeProfileMeta.desc}
+          <div className="text-[11px] text-sky-200/85 bg-sky-500/10 border border-sky-500/25 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <strong>Perfil activo — {activeProfileMeta.label}:</strong> {activeProfileMeta.desc}
+            </span>
+            <span className="font-mono text-[10px] text-emerald-300/90 shrink-0">
+              {indexStats.updating ? '⟳ Sincronizando índice local…' : '✓ Índice local:'}{' '}
+              {indexStats.bible.versesCount.toLocaleString('es-EC')} vers. ·{' '}
+              {indexStats.songs.songsCount.toLocaleString('es-EC')} cantos ·{' '}
+              {indexStats.messages.messagesCount.toLocaleString('es-EC')} folletos ·{' '}
+              {indexStats.vocabulary.termsCount.toLocaleString('es-EC')} térm.
+            </span>
           </div>
 
           {sttMode === 'local-ia' && (

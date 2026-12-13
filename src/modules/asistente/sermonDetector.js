@@ -2,6 +2,8 @@
 // del sermón en vivo: detecta referencias bíblicas habladas y extrae el tema/palabras clave
 // para sugerir versículos y citas de los mensajes de forma discreta.
 
+import { getIndexedBibleVerse } from '../../searchBible';
+
 const NORMALIZE = (s) =>
   String(s || '')
     .toLowerCase()
@@ -12,7 +14,7 @@ const NORMALIZE = (s) =>
     .trim();
 
 // Aliases hablados en español e inglés -> nombre exacto del libro en bibliaData (RVR1960)
-const BOOK_PATTERNS = [
+export const BOOK_PATTERNS = [
   ['1 Samuel', ['1 samuel', '1 de samuel', 'primera de samuel', 'primero de samuel', 'first samuel']],
   ['2 Samuel', ['2 samuel', '2 de samuel', 'segunda de samuel', 'segundo de samuel', 'second samuel']],
   ['1 Reyes', ['1 reyes', '1 de reyes', 'primera de reyes', 'primero de reyes', '1 kings', 'first kings']],
@@ -81,7 +83,7 @@ const BOOK_PATTERNS = [
   ['Apocalipsis', ['apocalipsis', 'revelacion', 'revelation']],
 ];
 
-// Conversor ligero de números hablados en español (1..150) a dígitos
+// Conversor precompilado de números hablados en español (1..150) a dígitos en una sola pasada
 const SPANISH_NUMBERS = [
   ['ciento cincuenta', '150'], ['ciento cuarenta', '140'], ['ciento treinta', '130'],
   ['ciento veinte', '120'], ['ciento diez', '110'], ['cien', '100'],
@@ -106,51 +108,97 @@ const SPANISH_NUMBERS = [
   ['nueve', '9'], ['ocho', '8'], ['siete', '7'], ['seis', '6'], ['cinco', '5'], ['cuatro', '4'], ['tres', '3'], ['dos', '2'], ['uno', '1'],
 ];
 
+const SPOKEN_NUMBER_MAP = new Map(SPANISH_NUMBERS);
+const SPOKEN_NUMBER_RE = new RegExp(
+  `\\b(?:${SPANISH_NUMBERS.map(([w]) => w.replace(/\s+/g, '\\s+')).join('|')})\\b`,
+  'g'
+);
+
 function replaceSpokenNumbers(text) {
-  let out = text;
-  for (const [word, digit] of SPANISH_NUMBERS) {
-    out = out.replace(new RegExp(`\\b${word}\\b`, 'g'), digit);
-  }
-  return out;
+  return text.replace(SPOKEN_NUMBER_RE, (match) => {
+    const key = match.replace(/\s+/g, ' ');
+    return SPOKEN_NUMBER_MAP.get(key) || match;
+  });
 }
 
-// Detecta citas bíblicas explícitas en texto hablado/transcrito
-// Ej: "San Juan capítulo tres versículo dieciséis", "Apocalipsis 10:7", "Efesios 4 5"
+// Expresiones precompiladas por libro + tokens disparadores O(1) para saltar libros ausentes en la frase
+const COMPILED_BOOK_MATCHERS = BOOK_PATTERNS.map(([canonicalBook, aliases]) => {
+  const triggerSet = new Set();
+  const regexes = aliases.map((alias) => {
+    const parts = alias.split(/\s+/).filter(Boolean);
+    // El último token del alias es siempre el núcleo del libro (ej. 'samuel', 'juan', 'apocalipsis')
+    triggerSet.add(parts[parts.length - 1]);
+    return new RegExp(
+      `\\b${alias.replace(/\s+/g, '\\s+')}\\s+(?:capitulo\\s+|cap\\.?\\s+)?(\\d{1,3})(?:\\s*(?::|en\\s+su\\s+vers[io]culo\\s+|en\\s+su\\s+verso\\s+|versiculos?\\s+|versos?\\s+|v\\.?\\s+|\\s+)(\\d{1,3}))?`,
+      'g'
+    );
+  });
+  return {
+    canonicalBook,
+    triggers: Array.from(triggerSet),
+    regexes,
+  };
+});
+
+// Detecta citas bíblicas explícitas en texto hablado/transcrito usando matchers precompilados y búsqueda O(1)
 export function detectBibleReferences(transcript, bibliaData = []) {
   const norm = replaceSpokenNumbers(NORMALIZE(transcript));
-  if (!norm) return [];
+  if (!norm || !/\d/.test(norm)) return [];
 
+  const tokenSet = new Set(norm.split(/[\s:.-]+/).filter(Boolean));
+  const hasBibliaArray = Array.isArray(bibliaData) && bibliaData.length > 0;
   const found = [];
   const seen = new Set();
 
-  for (const [canonicalBook, aliases] of BOOK_PATTERNS) {
-    for (const alias of aliases) {
-      // Busca: <libro> [capitulo|cap]? <num> [versiculo|verso|versos|en su verso|v|:|y|al]? <num>?
-      const re = new RegExp(
-        `\\b${alias.replace(/\s+/g, '\\s+')}\\s+(?:capitulo\\s+|cap\\.?\\s+)?(\\d{1,3})(?:\\s*(?::|en\\s+su\\s+vers[io]culo\\s+|en\\s+su\\s+verso\\s+|versiculos?\\s+|versos?\\s+|v\\.?\\s+|\\s+)(\\d{1,3}))?`,
-        'g'
-      );
+  for (let b = 0; b < COMPILED_BOOK_MATCHERS.length; b += 1) {
+    const { canonicalBook, triggers, regexes } = COMPILED_BOOK_MATCHERS[b];
+    let triggered = false;
+    for (let t = 0; t < triggers.length; t += 1) {
+      if (tokenSet.has(triggers[t])) {
+        triggered = true;
+        break;
+      }
+    }
+    if (!triggered) continue;
+
+    for (let r = 0; r < regexes.length; r += 1) {
+      const re = regexes[r];
+      re.lastIndex = 0;
       let m;
       while ((m = re.exec(norm)) !== null) {
         const chapter = Number(m[1]);
         const verse = m[2] ? Number(m[2]) : 1;
         if (!chapter || chapter > 150) continue;
 
-        const bookObj = bibliaData.find((b) => b.book === canonicalBook);
-        const chapObj = bookObj?.chapters?.find((c) => c.chapter === chapter);
-        if (!chapObj || !chapObj.verses || chapObj.verses.length === 0) continue;
+        if (!hasBibliaArray) {
+          // Modo ligero de verificación sintáctica (p. ej. detectPrayerSpeech sin bibliaData)
+          const key = `${canonicalBook}|${chapter}|${verse}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          found.push({
+            book: canonicalBook,
+            chapter,
+            verse,
+            text: '',
+            ref: `${canonicalBook} ${chapter}:${verse}`,
+            confidence: m[2] ? 'exacta' : 'capitulo',
+          });
+          continue;
+        }
 
-        const safeVerse = Math.min(Math.max(1, verse), chapObj.verses.length);
-        const key = `${canonicalBook}|${chapter}|${safeVerse}`;
+        const resolved = getIndexedBibleVerse(canonicalBook, chapter, verse, bibliaData, true);
+        if (!resolved || !resolved.text) continue;
+
+        const key = `${canonicalBook}|${chapter}|${resolved.verse}`;
         if (seen.has(key)) continue;
         seen.add(key);
 
         found.push({
           book: canonicalBook,
           chapter,
-          verse: safeVerse,
-          text: chapObj.verses[safeVerse - 1],
-          ref: `${canonicalBook} ${chapter}:${safeVerse}`,
+          verse: resolved.verse,
+          text: resolved.text,
+          ref: `${canonicalBook} ${chapter}:${resolved.verse}`,
           confidence: m[2] ? 'exacta' : 'capitulo',
         });
       }
@@ -179,10 +227,10 @@ const STOP_WORDS = new Set([
   'sino', 'aunque', 'mientras', 'donde', 'como', 'aqui', 'ahi', 'verdad', 'creo', 'vamos',
 ]);
 
-const SHORT_DOCTRINAL_WORDS = new Set(['fe', 'don', 'luz', 'pan', 'paz', 'rey', 'voz', 'ley', 'fin', 'ira', 'oro']);
+export const SHORT_DOCTRINAL_WORDS = new Set(['fe', 'don', 'luz', 'pan', 'paz', 'rey', 'voz', 'ley', 'fin', 'ira', 'oro']);
 
-// Extrae temas y palabras clave relevantes del último segmento del sermón
-export function extractSermonTopics(transcript, maxKeywords = 5) {
+// Extrae temas y palabras clave relevantes apoyándose opcionalmente en el vocabulario indexado del proyector
+export function extractSermonTopics(transcript, maxKeywords = 5, vocabWeights = null) {
   const norm = NORMALIZE(transcript);
   if (!norm) return { keywords: [], query: '' };
 
@@ -193,10 +241,10 @@ export function extractSermonTopics(transcript, maxKeywords = 5) {
     const isShortDoctrinal = SHORT_DOCTRINAL_WORDS.has(w);
     if (w.length < 4 && !isShortDoctrinal) continue;
     if (STOP_WORDS.has(w)) continue;
-    freq.set(w, (freq.get(w) || 0) + (isShortDoctrinal ? 2 : 1));
+    const vocabBoost = vocabWeights && vocabWeights.has(w) ? Math.min(1.5, (vocabWeights.get(w) || 0) * 0.25) : 0;
+    freq.set(w, (freq.get(w) || 0) + (isShortDoctrinal ? 2 : 1) + vocabBoost);
   }
 
-  // Ordena priorizando términos repetidos o más específicos (más largos)
   const ranked = Array.from(freq.entries())
     .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)
     .slice(0, maxKeywords)
@@ -322,20 +370,42 @@ export const THEMATIC_BIBLE_MESSAGE_CLUSTERS = [
 
 function resolveVerseFromBible(bibliaData, book, chapter, verse) {
   if (!Array.isArray(bibliaData) || bibliaData.length === 0) return null;
-  const targetNorm = NORMALIZE(book);
-  const bObj = bibliaData.find((b) => NORMALIZE(b.book || b.nombre) === targetNorm);
-  const cObj = bObj?.chapters?.find((c) => Number(c.chapter) === Number(chapter));
-  const text = cObj?.verses?.[Number(verse) - 1];
-  if (!text) return null;
-  const canonicalBook = bObj.book || bObj.nombre || book;
+  const resolved = getIndexedBibleVerse(book, chapter, verse, bibliaData, false);
+  if (!resolved || !resolved.text) return null;
   return {
-    book: canonicalBook,
-    chapter: Number(chapter),
-    verse: Number(verse),
-    text,
-    ref: `${canonicalBook} ${chapter}:${verse}`,
+    book: resolved.book,
+    chapter: resolved.chapter,
+    verse: resolved.verse,
+    text: resolved.text,
+    ref: resolved.ref,
     confidence: 'tema',
   };
+}
+
+export function getCoreDoctrinalVocabulary() {
+  const terms = [];
+  for (const [canonicalBook, aliases] of BOOK_PATTERNS) {
+    for (const tok of NORMALIZE(canonicalBook).split(' ')) {
+      if (tok.length >= 3 && !/^\d+$/.test(tok)) terms.push([tok, 6]);
+    }
+    for (const alias of aliases) {
+      for (const tok of alias.split(' ')) {
+        if (tok.length >= 4 && !/^\d+$/.test(tok)) terms.push([tok, 5]);
+      }
+    }
+  }
+  for (const cluster of THEMATIC_BIBLE_MESSAGE_CLUSTERS) {
+    for (const trig of cluster.triggers) {
+      if (trig.length >= 3) terms.push([trig, 5]);
+    }
+    for (const tok of `${cluster.bibleQuery} ${cluster.folletoQuery}`.split(/\s+/)) {
+      if (tok.length >= 4) terms.push([tok, 4]);
+    }
+  }
+  for (const w of SHORT_DOCTRINAL_WORDS) {
+    terms.push([w, 4]);
+  }
+  return terms;
 }
 
 // Detecta temas implícitos cruzando Biblia y Folletos cuando el predicador desarrolla un asunto sin citarlo

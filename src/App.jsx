@@ -1082,19 +1082,24 @@ function Operador() {
   // ═══════════════════════════════════════════════════════════════════════
   // LÓGICA DERIVADA: allSongs (TODAS las canciones disponibles)
   // ═══════════════════════════════════════════════════════════════════════
+  // Catálogo completo de alabanzas (locales + himnarios) para mantener sincronizado el índice del Copiloto IA
+  const fullSongsCatalog = useMemo(() => (
+    deduplicarCanciones([
+      ...(songs || []),
+      ...((songbooks || []).flatMap(book => book.songs || []))
+    ])
+  ), [songs, songbooks]);
+
   const allSongs = useMemo(() => {
     if (selectedSongbook === 'Todas') {
-      return deduplicarCanciones([
-        ...(songs || []),
-        ...((songbooks || []).flatMap(book => book.songs || []))
-      ]);
+      return fullSongsCatalog;
     }
     if (selectedSongbook === 'Local') {
       return songs || [];
     }
     const selected = (songbooks || []).find(book => book.name === selectedSongbook);
     return selected ? deduplicarCanciones(selected.songs || []) : [];
-  }, [songs, songbooks, selectedSongbook]);
+  }, [songs, songbooks, selectedSongbook, fullSongsCatalog]);
 
   // ═══════════════════════════════════════════════════════════════════════
   // LÓGICA DERIVADA: Opciones de filtros (dinámicas)
@@ -3451,7 +3456,7 @@ function Operador() {
       <div className={activeTab === 'asistente' ? 'flex-1 flex overflow-hidden min-h-0' : 'hidden'}>
         <LiveAudioAssistant
           bibliaData={bibliaData}
-          allSongs={allSongs}
+          allSongs={fullSongsCatalog}
           activeSongStanzas={selectedSongStanzas}
           activeStanzaIndex={selectedSongStanzas.findIndex((s) => s === texto || (typeof s === 'object' && s?.texto === texto))}
           modoBilingue={modoBilingue}
