@@ -1,10 +1,11 @@
-## Vision ICLVD v1.9.3 — Índice Local Normalizado y Auto-Actualizable para Copiloto IA
+## Vision ICLVD v1.0.0 — Lectura Continua de Folletos, Persistencia Segura en Actualizaciones y Copiloto IA Offline
 
 ### Novedades destacadas
-- **Índice Local Unificado de Consulta Instantánea (< 1 ms, 100% Offline):**
-  - **Biblia normalizada:** Mapa `O(1)` por libro/capítulo, índice invertido de tokens para lectura bíblica en vivo y matchers precompilados sin duplicar versículos en memoria.
-  - **Alabanzas incrementales:** Índice invertido con firma por canción que re-indexa solo los cantos modificados o agregados y consulta siempre el catálogo completo.
-  - **Folletos / Mensajes:** Detección instantánea de títulos y códigos hablados (`63-0324E`, etc.) + caché LRU de consultas FTS5 sobre `mensajes.db`.
-  - **Vocabulario doctrinal y bíblico:** Ajuste fonético ligero de errores frecuentes de transcripción ASR y ponderación de temas del sermón.
-- **Auto-Actualización en Segundo Plano:**
-  - Construcción no bloqueante al iniciar y resincronización automática al crear, editar o importar alabanzas, Biblia o `mensajes.db`, con indicador de estado en **Ajustes IA**.
+- **Modo Alternativo de Lectura Continua (Mensajes / Folletos):**
+  - Desplazamiento vertical continuo y suave (GPU `translate3d`, ligero para PCs básicos) pensado para lecturas prolongadas sin afectar la proyección normal por diapositivas.
+  - Barra flotante de control con **Play/Pausa (`Espacio`)**, ajuste de **velocidad (`0.3×`–`3.1×`)**, intervención manual (**Subir/Bajar**, **Ir aquí**, **Ir a párr.** y rueda del mouse) y salida inmediata a **Modo Normal (`Esc`)**.
+- **Persistencia Segura y Fusión No Destructiva al Actualizar:**
+  - Los datos propios de cada PC (alabanzas creadas, correcciones en himnarios nativos e imágenes locales) se guardan en la ruta persistente externa (`userData`), fuera de la carpeta de instalación.
+  - Al actualizar, prevalecen los cambios locales y se suman únicamente las novedades base sin sobrescribir ni generar respaldos acumulativos por versión.
+- **Copiloto IA Offline + Índice Local Normalizado:**
+  - Captura PCM `16 kHz` de baja latencia, perfiles DSP en caliente (**Voz sin ruido** vs. **Alabanza / Mixto**), adaptación automática según equipo e índice local auto-actualizable en segundo plano.

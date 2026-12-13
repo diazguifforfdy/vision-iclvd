@@ -125,10 +125,15 @@ import {
   buildWordByWordPairs,
 } from './modules/biblia/bilingualBible';
 
+import {
+  extractPersistableUserSongbooks,
+  mergeSongbooksWithUserChanges,
+} from './utils/userDataMerge';
+
 const isBrowser = typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
 
 // Fuente de verdad de persistencia:
-//  - Electron: archivos en disco (assets/songs/songs.json) vía IPC.
+//  - Electron: archivos en disco (userData/assets/songs/songs.json) vía IPC.
 //  - Navegador (sin Electron): localStorage como fallback.
 const loadPersistedSongs = async () => {
   if (typeof window !== 'undefined' && window.electronAPI?.listSongs) {
@@ -162,18 +167,8 @@ const loadPersistedSongs = async () => {
 };
 
 const persistSongs = (songs, songbooks, deleted = [], hidden = []) => {
-  // Solo persistir contenido del usuario:
-  //  - canciones locales (array `songs`)
-  //  - himnarios creados por el usuario (vacío o con canciones)
-  //  - canciones añadidas/editadas por el usuario dentro de un himnario (source !== 'imported')
-  const userSongbooks = (songbooks || [])
-    .filter(book => !book.esNativo || !!book.userCreated) // nunca persistir himnarios nativos
-    .map(book => ({
-      name: book.name,
-      userCreated: !!book.userCreated,
-      songs: (book.songs || []).filter(s => s.source !== 'imported'),
-    }))
-    .filter(book => book.userCreated || book.songs.length > 0);
+  // Persiste únicamente contenido propio del usuario (incluyendo correcciones y altas en himnarios nativos):
+  const userSongbooks = extractPersistableUserSongbooks(songbooks);
 
   const payload = {
     songs: songs || [],
@@ -988,34 +983,14 @@ function Operador() {
           console.warn('⚠️ Error cargando cancioneros:', e); 
         }
 
-        // 3. Combinar himnarios nativos (integrados) con himnarios/canciones del usuario.
-        //    La llave única es el nombre normalizado (minúsculas + espacios colapsados)
-        //    para evitar duplicados entre "Himnario Fe y Alabanza" y sus variantes.
-        const hiddenKeys = new Set(Array.from(hiddenBooks).map(normalizarNombreHimnario));
-        const mergedSongbooksMap = new Map();
-        importedSongbooks.forEach(book => {
-          const key = normalizarNombreHimnario(book.name);
-          if (hiddenKeys.has(key)) return; // himnario nativo oculto por el usuario
-          const songs = (book.songs || []).filter(s => !deletedSigs.has(songSignature(s)));
-          mergedSongbooksMap.set(key, { ...book, name: book.name, esNativo: true, songs });
-        });
-        persistedSongbooks.forEach(book => {
-          const key = normalizarNombreHimnario(book.name);
-          const userSongs = (book.songs || []).filter(s => !deletedSigs.has(songSignature(s)));
-          if (mergedSongbooksMap.has(key)) {
-            const existing = mergedSongbooksMap.get(key);
-            existing.userCreated = existing.userCreated || !!book.userCreated;
-            const userIds = new Set(userSongs.map(s => s.id));
-            const remainingImported = (existing.songs || []).filter(s => !userIds.has(s.id));
-            existing.songs = [...userSongs, ...remainingImported];
-          } else {
-            mergedSongbooksMap.set(key, { name: book.name, songs: userSongs, userCreated: !!book.userCreated });
-          }
-        });
-        const mergedSongbooks = Array.from(mergedSongbooksMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+        // 3. Combinar himnarios base de la versión instalada con creaciones y correcciones locales del usuario
+        const merged = mergeSongbooksWithUserChanges(importedSongbooks, saved);
+        const filteredPersistedSongs = merged.songs;
+        const mergedSongbooks = merged.songbooks;
+        setDeletedSongs(merged.deleted);
+        setHiddenSongbooks(merged.hidden);
 
-        // 4. Actualizar estado (filtrando canciones locales eliminadas por firma)
-        const filteredPersistedSongs = persistedSongs.filter(s => !deletedSigs.has(songSignature(s)));
+        // 4. Actualizar estado conservando prioridad a los cambios locales de este equipo
         setSongs(filteredPersistedSongs);
         setSongbooks(mergedSongbooks);
 
@@ -1752,7 +1727,9 @@ function Operador() {
     
     if (editingSongIndex !== null) {
       if (editingSongBook === 'Local') {
-        const updatedSongs = (songs || []).map((s, i) => i === editingSongIndex ? { ...s, ...nuevaCancion } : s);
+        const updatedSongs = (songs || []).map((s, i) =>
+          i === editingSongIndex ? { ...s, ...nuevaCancion, originalSig: s.originalSig || songSignature(s) } : s
+        );
         setSongs(updatedSongs);
         persistSongs(updatedSongs, songbooks, deletedSongs, hiddenSongbooks);
       } else {
@@ -1760,7 +1737,9 @@ function Operador() {
           if (book.name !== editingSongBook) return book;
           return {
             ...book,
-            songs: (book.songs || []).map((s, i) => i === editingSongIndex ? { ...s, ...nuevaCancion } : s)
+            songs: (book.songs || []).map((s, i) =>
+              i === editingSongIndex ? { ...s, ...nuevaCancion, originalSig: s.originalSig || songSignature(s) } : s
+            )
           };
         });
         setSongbooks(updatedSongbooks);

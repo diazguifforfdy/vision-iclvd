@@ -11,12 +11,12 @@ window.VISION_CONFIG = {
 
   // Versión de respaldo si GitHub API alcanza límite de consultas en la red del visitante
   fallbackRelease: {
-    tag: 'v1.9.3',
-    name: 'Vision ICLVD v1.9.3 — Índice Local Normalizado y Auto-Actualizable para Copiloto IA',
+    tag: 'v1.0.0',
+    name: 'Vision ICLVD v1.0.0 — Lectura Continua de Folletos, Persistencia Segura y Copiloto IA Offline',
     date: '2026-12-13',
     sizeMB: '150.0 MB',
     downloadUrl:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/latest/download/Vision-ICLVD-Setup-1.9.3.exe',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/latest/download/Vision-ICLVD-Setup-1.0.0.exe',
     releaseUrl:
       'https://github.com/diazguifforfdy/vision-iclvd/releases/latest',
   },

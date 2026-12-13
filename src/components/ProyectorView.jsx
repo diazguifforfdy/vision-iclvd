@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useLayoutEffect, useMemo } from 'react';
-import { useStore, PROJECTOR_SYNC_KEYS } from '../store';
+import { useStore, PROJECTOR_SYNC_KEYS, computeTeleprompterOffsetVh } from '../store';
 import BackgroundMediaLayer from './BackgroundMediaLayer';
 import { stripChords } from '../utils/chords';
 import { buildWordByWordPairs } from '../modules/biblia/bilingualBible';
@@ -63,6 +63,172 @@ function PreCultoOverlay({ preCulto }) {
   );
 }
 
+// Capa ligera de Lectura Continua (desplazamiento vertical suave GPU-composited, 0 re-renders por frame)
+function TeleprompterLayer({
+  teleprompter,
+  visible,
+  fuente,
+  negrita,
+  mayusculas,
+  colorTexto,
+  computedTextShadow,
+  strokeWidth,
+  strokeColor,
+  interlineado,
+  paddingLateral,
+  mostrarBarraInferior,
+  textAlign,
+}) {
+  const viewportRef = useRef(null);
+  const trackRef = useRef(null);
+  const jumpBaseVhRef = useRef(0);
+  const localWheelVhRef = useRef(0);
+  const lastSeqRef = useRef(-1);
+  const lastMensajeRef = useRef(null);
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    const track = trackRef.current;
+    if (!viewport || !track) return undefined;
+
+    if (teleprompter.mensajeId !== lastMensajeRef.current) {
+      lastMensajeRef.current = teleprompter.mensajeId;
+      jumpBaseVhRef.current = 0;
+      localWheelVhRef.current = 0;
+    }
+
+    // Resuelve saltos manuales a párrafo específico o reinicio al inicio
+    if (teleprompter.manualSeq !== lastSeqRef.current) {
+      lastSeqRef.current = teleprompter.manualSeq;
+      localWheelVhRef.current = 0;
+
+      if (teleprompter.jumpToNumero === -1) {
+        jumpBaseVhRef.current = 0;
+      } else if (teleprompter.jumpToNumero != null) {
+        const target = track.querySelector(`[data-tp-num="${teleprompter.jumpToNumero}"]`);
+        const vpH = Math.max(1, viewport.clientHeight);
+        if (target) {
+          const topComfortPx = Math.round(vpH * 0.14);
+          jumpBaseVhRef.current = Math.max(0, ((target.offsetTop - topComfortPx) / vpH) * 100);
+        } else {
+          jumpBaseVhRef.current = 0;
+        }
+      }
+    }
+
+    const applyTransform = (nowMs) => {
+      const vpH = Math.max(1, viewport.clientHeight);
+      const maxScrollPx = Math.max(0, track.scrollHeight - vpH * 0.55);
+      const relVh = computeTeleprompterOffsetVh(teleprompter, nowMs);
+      const totalVh = Math.max(0, jumpBaseVhRef.current + relVh + localWheelVhRef.current);
+      const offsetPx = Math.min(maxScrollPx, (totalVh / 100) * vpH);
+      track.style.transform = `translate3d(0, ${-offsetPx.toFixed(2)}px, 0)`;
+      return offsetPx < maxScrollPx;
+    };
+
+    // Aplica posición inmediata (también cubre el estado pausado con 0% CPU)
+    applyTransform(Date.now());
+
+    if (!teleprompter.playing || !visible) {
+      return undefined;
+    }
+
+    let rafId = 0;
+    const step = () => {
+      const hasMore = applyTransform(Date.now());
+      if (hasMore) {
+        rafId = requestAnimationFrame(step);
+      }
+    };
+    rafId = requestAnimationFrame(step);
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [teleprompter, visible]);
+
+  const handleWheel = (e) => {
+    const viewport = viewportRef.current;
+    const track = trackRef.current;
+    if (!viewport || !track) return;
+    const vpH = Math.max(1, viewport.clientHeight);
+    const deltaVh = (e.deltaY / vpH) * 100 * 0.6;
+    localWheelVhRef.current += deltaVh;
+    const maxScrollPx = Math.max(0, track.scrollHeight - vpH * 0.55);
+    const relVh = computeTeleprompterOffsetVh(teleprompter, Date.now());
+    const totalVh = Math.max(0, jumpBaseVhRef.current + relVh + localWheelVhRef.current);
+    const offsetPx = Math.min(maxScrollPx, (totalVh / 100) * vpH);
+    track.style.transform = `translate3d(0, ${-offsetPx.toFixed(2)}px, 0)`;
+  };
+
+  const lineH = Math.max(1.38, (Number(interlineado) || 1.18) + 0.18);
+  const fullHeading = `${teleprompter.codigo ? `${teleprompter.codigo} · ` : ''}${teleprompter.titulo || ''}`.trim();
+
+  return (
+    <div
+      ref={viewportRef}
+      onWheel={handleWheel}
+      className="absolute inset-0 z-10 overflow-hidden transition-opacity duration-500 ease-out"
+      style={{
+        opacity: visible ? 1 : 0,
+        bottom: mostrarBarraInferior ? '3rem' : 0,
+        paddingLeft: `${paddingLateral ?? 8}%`,
+        paddingRight: `${paddingLateral ?? 8}%`,
+        fontFamily: fuente,
+        color: colorTexto,
+        textAlign: textAlign === 'right' ? 'right' : textAlign === 'center' ? 'center' : 'left',
+        WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 10%, black 88%, transparent 100%)',
+        maskImage: 'linear-gradient(to bottom, transparent 0%, black 10%, black 88%, transparent 100%)',
+      }}
+    >
+      <div
+        ref={trackRef}
+        style={{
+          willChange: 'transform',
+          contain: 'layout style',
+          paddingTop: '14vh',
+          paddingBottom: '55vh',
+        }}
+        className="w-full max-w-[92%] mx-auto space-y-[3.2vh]"
+      >
+        {fullHeading && (
+          <div
+            className={`pb-[2.2vh] border-b border-white/15 tracking-[0.16em] opacity-80 font-semibold ${
+              mayusculas ? 'uppercase' : ''
+            }`}
+            style={{
+              fontSize: 'clamp(16px, 2.6vh, 30px)',
+              textShadow: computedTextShadow,
+            }}
+          >
+            {fullHeading}
+          </div>
+        )}
+
+        {(teleprompter.parrafos || []).map((p, idx) => (
+          <p
+            key={`${p.numero}-${idx}`}
+            data-tp-num={p.numero}
+            style={{
+              fontSize: 'clamp(22px, 4.3vh, 52px)',
+              lineHeight: lineH,
+              fontWeight: negrita ? 700 : 600,
+              textShadow: computedTextShadow,
+              WebkitTextStroke: strokeWidth > 0 ? `${strokeWidth}px ${strokeColor}` : undefined,
+            }}
+            className={`tracking-tight break-words ${mayusculas ? 'uppercase' : ''}`}
+          >
+            <span className="inline-block mr-[0.45em] text-[0.55em] font-mono opacity-55 align-middle">
+              ¶{p.numero}
+            </span>
+            {p.texto}
+          </p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function ProyectorView() {
   const {
     texto,
@@ -103,7 +269,12 @@ export default function ProyectorView() {
     mostrarPieFoto,
     pieFoto,
     velocidadCintillo,
+    teleprompter,
   } = useStore();
+
+  const isTeleprompterActive = Boolean(
+    teleprompter?.active && Array.isArray(teleprompter.parrafos) && teleprompter.parrafos.length > 0
+  );
 
   const canvasRef = useRef(null);
   const blockRef = useRef(null);
@@ -210,7 +381,7 @@ export default function ProyectorView() {
   // Auto-fit blindado: lee refs en vivo, descuenta barra inferior y márgenes de seguridad,
   // evita palabras partidas y restaura el tamaño ganador exacto en el DOM.
   useLayoutEffect(() => {
-    if (!autoSize) return;
+    if (!autoSize || isTeleprompterActive) return;
     let cancelled = false;
 
     const fit = () => {
@@ -321,6 +492,7 @@ export default function ProyectorView() {
     strokeWidth,
     mostrarBarraInferior,
     aspectRatio,
+    isTeleprompterActive,
   ]);
 
   const fontSizePx = autoSize ? fontSize : (tamanoLetra || 64);
@@ -413,10 +585,11 @@ export default function ProyectorView() {
         )}
 
         {/* Etiqueta flotante minimalista en el margen superior (no resta espacio ni reduce la letra) */}
-        {!isBlackout &&
+        {!isTeleprompterActive &&
+          !isBlackout &&
           showText &&
           etiquetaSeccion &&
-          !/^(BIBLIA|ES\s*·\s*EN|MENSAJE|SERM[OÓ]N|PUNTO|🙏|AVISO|PETICI[OÓ]N)/i.test(String(etiquetaSeccion).trim()) && (
+          !/^(BIBLIA|ES\s*·\s*EN|MENSAJE|SERM[OÓ]N|PUNTO|🙏|AVISO|PETICI[OÓ]N|LECTURA CONTINUA)/i.test(String(etiquetaSeccion).trim()) && (
             <div className="pointer-events-none absolute top-[2.6%] left-0 right-0 z-20 flex justify-center px-6">
               <span
                 className="text-[clamp(10px,1.45vh,14px)] font-semibold uppercase tracking-[0.28em] text-white/55"
@@ -427,7 +600,25 @@ export default function ProyectorView() {
             </div>
           )}
 
-        {/* Contenido principal proyectado */}
+        {/* Modo alternativo: Lectura Continua (desplazamiento vertical suave para folletos/mensajes) */}
+        {isTeleprompterActive ? (
+          <TeleprompterLayer
+            teleprompter={teleprompter}
+            visible={showText && !isBlackout}
+            fuente={fuente}
+            negrita={negrita}
+            mayusculas={mayusculas}
+            colorTexto={colorTexto}
+            computedTextShadow={computedTextShadow}
+            strokeWidth={strokeWidth}
+            strokeColor={strokeColor}
+            interlineado={interlineado}
+            paddingLateral={paddingLateral}
+            mostrarBarraInferior={mostrarBarraInferior}
+            textAlign={textAlign}
+          />
+        ) : (
+        /* Contenido principal proyectado (modo diapositiva normal) */
         <div
           ref={blockRef}
           className="relative z-10 w-full box-border break-normal transition-opacity duration-500 ease-out"
@@ -567,6 +758,7 @@ export default function ProyectorView() {
             )}
           </div>
         </div>
+        )}
 
         {/* Pie de foto opcional */}
         {!isBlackout && mostrarPieFoto && pieFoto && (

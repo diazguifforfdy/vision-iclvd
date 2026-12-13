@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useStore } from '../../store';
-import { Search, X, FileText, BookMarked, ListPlus, Upload, RotateCcw, Database } from 'lucide-react';
+import {
+  Search, X, FileText, BookMarked, ListPlus, Upload, RotateCcw, Database,
+  Play, Pause, ChevronUp, ChevronDown, Square, ScrollText, Gauge,
+} from 'lucide-react';
 
 const ANIOS = Array.from({ length: 1965 - 1947 + 1 }, (_, i) => 1947 + i);
 
@@ -45,6 +48,14 @@ function obtenerFragmentos(texto, max = 300) {
 export default function MensajesView({ listWidth = 400, onListSplitterDown, externalTarget = null }) {
   const enviarTexto = useStore((s) => s.enviarTexto);
   const agregarAListaCulto = useStore((s) => s.agregarAListaCulto);
+  const teleprompter = useStore((s) => s.teleprompter);
+  const startTeleprompter = useStore((s) => s.startTeleprompter);
+  const toggleTeleprompterPlay = useStore((s) => s.toggleTeleprompterPlay);
+  const setTeleprompterSpeed = useStore((s) => s.setTeleprompterSpeed);
+  const nudgeTeleprompter = useStore((s) => s.nudgeTeleprompter);
+  const jumpTeleprompterToParagraph = useStore((s) => s.jumpTeleprompterToParagraph);
+  const resetTeleprompterPosition = useStore((s) => s.resetTeleprompterPosition);
+  const stopTeleprompter = useStore((s) => s.stopTeleprompter);
   const api = window.electronAPI?.mensajes;
 
   const [termino, setTermino] = useState('');
@@ -224,12 +235,37 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
     setTimeout(() => el.classList.remove('ring-2', 'ring-yellow-400/50'), 2000);
   };
 
+  const isScrollModeForOpen = Boolean(
+    teleprompter?.active && abierto?.mensaje?.id != null && teleprompter.mensajeId === abierto.mensaje.id
+  );
+
+  const iniciarLecturaContinua = useCallback((startNumero = null) => {
+    if (!abierto || !Array.isArray(abierto.parrafos) || abierto.parrafos.length === 0) return;
+    const activeNum =
+      startNumero != null
+        ? Number(startNumero)
+        : parrafoActivoNumero
+        ? parseInt(String(parrafoActivoNumero), 10)
+        : null;
+    startTeleprompter({
+      mensajeId: abierto.mensaje?.id ?? null,
+      titulo: abierto.mensaje?.titulo || '(sin título)',
+      codigo: abierto.mensaje?.codigo || '',
+      parrafos: abierto.parrafos,
+      startNumero: Number.isFinite(activeNum) ? activeNum : null,
+      autoPlay: true,
+    });
+  }, [abierto, parrafoActivoNumero, startTeleprompter]);
+
   // Salta directamente al párrafo solicitado (input "Ir a párr")
   const irAParrafo = (numero) => {
     const slide = diapositivas.find((s) => s.numero === numero);
     if (!slide) return;
     resaltarSlide(slide);
     setParrafoActivoNumero(slide.etiqueta);
+    if (isScrollModeForOpen) {
+      jumpTeleprompterToParagraph(numero);
+    }
     setParrafoIrA('');
   };
 
@@ -246,7 +282,7 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
     }
   }, [abierto, parrafoObjetivo]);
 
-  // Atajos de teclado: avanzan a través de diapositivas (incluye sub-diapositivas)
+  // Atajos de teclado: en Lectura Continua controlan Play/Pausa y desplazamiento manual; en modo normal avanzan diapositivas
   useEffect(() => {
     if (!diapositivas.length) return;
     const onKeyDown = (e) => {
@@ -254,6 +290,24 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
       const el = e.target;
       const tag = (el && el.tagName) || '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (el && el.isContentEditable === true)) return;
+
+      if (isScrollModeForOpen) {
+        if (e.code === 'Space' || e.key === ' ') {
+          e.preventDefault();
+          toggleTeleprompterPlay();
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          nudgeTeleprompter(12);
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          nudgeTeleprompter(-12);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          stopTeleprompter();
+        }
+        return;
+      }
+
       const idx = diapositivas.findIndex((s) => s.etiqueta === parrafoActivoNumero);
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -272,7 +326,14 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [diapositivas, parrafoActivoNumero]);
+  }, [
+    diapositivas,
+    parrafoActivoNumero,
+    isScrollModeForOpen,
+    toggleTeleprompterPlay,
+    nudgeTeleprompter,
+    stopTeleprompter,
+  ]);
 
   // Modo navegador: la API de mensajes solo existe en la app de escritorio
   if (!api) {
@@ -462,7 +523,7 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
         <main className="flex-1 min-w-0 overflow-y-auto p-6 custom-scrollbar">
           {abierto ? (
             <div className="max-w-3xl mx-auto space-y-5">
-              <div className="border-b border-zinc-800 pb-4">
+              <div className="border-b border-zinc-800 pb-4 space-y-3">
                 <div className="flex items-start justify-between gap-4">
                   <div className="min-w-0">
                     <h1 className="text-2xl font-bold text-white">{abierto.mensaje?.titulo || '(sin título)'}</h1>
@@ -473,20 +534,124 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
                       {abierto.mensaje?.fuente && <span className="text-[10px] font-bold uppercase tracking-wide bg-zinc-700/60 text-zinc-300 rounded px-2 py-0.5">{abierto.mensaje.fuente}</span>}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 text-xs text-zinc-400 shrink-0">
-                    <span>Ir a párr:</span>
-                    <input
-                      type="number"
-                      min={1}
-                      value={parrafoIrA}
-                      onChange={(e) => setParrafoIrA(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === 'Enter') { const n = parseInt(parrafoIrA, 10); if (!isNaN(n) && n >= 1) irAParrafo(n); } }}
-                      placeholder="#"
-                      className="w-16 bg-zinc-800/50 border border-zinc-700 rounded-lg px-2 py-1 text-xs text-white outline-none focus:border-blue-500"
-                    />
+                  <div className="flex flex-wrap items-center justify-end gap-2 text-xs text-zinc-400 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => (isScrollModeForOpen ? stopTeleprompter() : iniciarLecturaContinua())}
+                      title="Modo alternativo de desplazamiento vertical continuo y suave para lecturas prolongadas"
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition border ${
+                        isScrollModeForOpen
+                          ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-200 hover:bg-emerald-600/30'
+                          : 'bg-zinc-800/80 border-zinc-700 text-zinc-200 hover:bg-emerald-600 hover:border-emerald-500 hover:text-white'
+                      }`}
+                    >
+                      <ScrollText size={14} />
+                      <span>{isScrollModeForOpen ? 'Lectura Activa' : 'Lectura Continua'}</span>
+                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <span>Ir a párr:</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={parrafoIrA}
+                        onChange={(e) => setParrafoIrA(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') { const n = parseInt(parrafoIrA, 10); if (!isNaN(n) && n >= 1) irAParrafo(n); } }}
+                        placeholder="#"
+                        className="w-16 bg-zinc-800/50 border border-zinc-700 rounded-lg px-2 py-1 text-xs text-white outline-none focus:border-blue-500"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
+
+              {/* Barra flotante de control de Lectura Continua (Play/Pausa, Velocidad e Intervención Manual) */}
+              {isScrollModeForOpen && (
+                <div className="sticky top-0 z-20 p-2.5 rounded-xl bg-[#0b1519]/95 backdrop-blur-md border border-emerald-500/35 shadow-lg flex flex-wrap items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={toggleTeleprompterPlay}
+                    title="Reproducir o pausar desplazamiento (Espacio)"
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition ${
+                      teleprompter.playing
+                        ? 'bg-amber-500/20 border border-amber-500/45 text-amber-200 hover:bg-amber-500/30'
+                        : 'bg-emerald-600 text-white hover:bg-emerald-500'
+                    }`}
+                  >
+                    {teleprompter.playing ? <Pause size={13} /> : <Play size={13} />}
+                    <span>{teleprompter.playing ? 'Pausar' : 'Reanudar'}</span>
+                  </button>
+
+                  <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-zinc-900/80 border border-white/10">
+                    <Gauge size={13} className="text-emerald-400 shrink-0" />
+                    <span className="text-[11px] text-zinc-400">Velocidad</span>
+                    <button
+                      type="button"
+                      onClick={() => setTeleprompterSpeed((teleprompter.speedVhPerSec || 4.5) - 0.5)}
+                      className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold"
+                      title="Reducir velocidad"
+                    >
+                      −
+                    </button>
+                    <input
+                      type="range"
+                      min={1.5}
+                      max={14}
+                      step={0.5}
+                      value={teleprompter.speedVhPerSec || 4.5}
+                      onChange={(e) => setTeleprompterSpeed(parseFloat(e.target.value))}
+                      className="w-24 accent-emerald-500 cursor-pointer"
+                      title="Ajustar velocidad de desplazamiento"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setTeleprompterSpeed((teleprompter.speedVhPerSec || 4.5) + 0.5)}
+                      className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold"
+                      title="Aumentar velocidad"
+                    >
+                      +
+                    </button>
+                    <span className="font-mono text-[11px] text-emerald-300 w-9 text-right">
+                      {((teleprompter.speedVhPerSec || 4.5) / 4.5).toFixed(1)}×
+                    </span>
+                  </div>
+
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => nudgeTeleprompter(-12)}
+                      title="Subir manualmente (Flecha Arriba)"
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold transition"
+                    >
+                      <ChevronUp size={13} /> Subir
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => nudgeTeleprompter(12)}
+                      title="Bajar manualmente (Flecha Abajo)"
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold transition"
+                    >
+                      <ChevronDown size={13} /> Bajar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={resetTeleprompterPosition}
+                      title="Volver al inicio del folleto"
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-semibold transition"
+                    >
+                      <RotateCcw size={12} /> Inicio
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={stopTeleprompter}
+                    title="Salir de Lectura Continua y volver a proyección normal (Esc)"
+                    className="ml-auto inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 font-semibold transition"
+                  >
+                    <Square size={11} /> Modo Normal
+                  </button>
+                </div>
+              )}
               {diapositivas.map((s) => {
                 const esActivo = parrafoActivoNumero === s.etiqueta;
                 return (
@@ -504,12 +669,25 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
                     >
                       <ListPlus size={16} />
                     </button>
+                    {isScrollModeForOpen && s.fragIndex === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          jumpTeleprompterToParagraph(s.numero);
+                          setParrafoActivoNumero(s.etiqueta);
+                        }}
+                        className="shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-500/35 text-emerald-200 transition"
+                        title="Posicionar el desplazamiento continuo en este párrafo"
+                      >
+                        Ir aquí
+                      </button>
+                    )}
                     <button
                       onClick={() => proyectarDiapositiva(s)}
-                      className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold transition ${esActivo ? 'bg-emerald-600 text-white' : 'bg-zinc-800 hover:bg-blue-600 text-zinc-300 hover:text-white'}`}
-                      title={esActivo ? 'Proyectado en vivo' : 'Proyectar esta diapositiva'}
+                      className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold transition ${esActivo && !isScrollModeForOpen ? 'bg-emerald-600 text-white' : 'bg-zinc-800 hover:bg-blue-600 text-zinc-300 hover:text-white'}`}
+                      title={esActivo && !isScrollModeForOpen ? 'Proyectado en vivo' : 'Proyectar esta diapositiva en modo normal'}
                     >
-                      {esActivo ? 'En Vivo' : 'Proyectar'}
+                      {esActivo && !isScrollModeForOpen ? 'En Vivo' : 'Proyectar'}
                     </button>
                   </div>
                 );

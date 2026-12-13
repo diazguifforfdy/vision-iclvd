@@ -115,6 +115,39 @@ const savedFavoritesMedia = (() => {
   return Array.isArray(arr) ? arr : [];
 })();
 
+// Estado compartido del modo alternativo de Lectura Continua (desplazamiento vertical suave para folletos)
+export const DEFAULT_TELEPROMPTER = {
+  active: false,
+  playing: false,
+  mensajeId: null,
+  titulo: '',
+  codigo: '',
+  parrafos: [],
+  speedVhPerSec: 4.5,
+  anchorOffsetVh: 0,
+  anchorTimestamp: 0,
+  jumpToNumero: null,
+  hasJumpAnchor: false,
+  manualSeq: 0,
+};
+
+export function clampTeleprompterSpeed(speed) {
+  const n = Number(speed);
+  if (!Number.isFinite(n)) return DEFAULT_TELEPROMPTER.speedVhPerSec;
+  return Math.max(1.5, Math.min(14, Math.round(n * 10) / 10));
+}
+
+export function computeTeleprompterOffsetVh(tp, nowMs = Date.now()) {
+  if (!tp || !tp.active) return 0;
+  const base = Number(tp.anchorOffsetVh) || 0;
+  const clampedBase = tp.hasJumpAnchor ? base : Math.max(0, base);
+  if (!tp.playing || !tp.anchorTimestamp) return clampedBase;
+  const elapsedSec = Math.max(0, (nowMs - tp.anchorTimestamp) / 1000);
+  const speed = clampTeleprompterSpeed(tp.speedVhPerSec);
+  const next = clampedBase + elapsedSec * speed;
+  return tp.hasJumpAnchor ? next : Math.max(0, next);
+}
+
 // Lista única y compartida de campos sincronizados entre Operador y Proyector (IPC + BroadcastChannel)
 export const PROJECTOR_SYNC_KEYS = [
   'texto', 'titulo', 'textoSecundario', 'tituloSecundario', 'etiquetaSeccion',
@@ -124,6 +157,7 @@ export const PROJECTOR_SYNC_KEYS = [
   'paddingSuperior', 'paddingLateral', 'strokeWidth', 'strokeColor',
   'alineacionVertical', 'alineacionHorizontal', 'aspectRatio', 'mostrarGuiasSeguras',
   'alertaEmergencia', 'preCulto', 'iluminacion', 'modoImagen', 'mostrarPieFoto', 'pieFoto', 'velocidadCintillo',
+  'teleprompter',
 ];
 
 export function extractProjectorPayload(state) {
@@ -293,6 +327,14 @@ export const useStore = create((set) => ({
         siguienteEtiqueta: opts.siguienteEtiqueta || '',
         showText: true,
         isBlackout: false,
+        ...(state.teleprompter?.active
+          ? {
+              teleprompter: {
+                ...DEFAULT_TELEPROMPTER,
+                speedVhPerSec: state.teleprompter.speedVhPerSec,
+              },
+            }
+          : {}),
       };
 
       // Registro automático en la bitácora del servicio (sin duplicar elementos consecutivos)
@@ -490,5 +532,131 @@ export const useStore = create((set) => ({
     preCulto: typeof patch === 'function'
       ? { ...state.preCulto, ...patch(state.preCulto) }
       : { ...state.preCulto, ...patch },
+  })),
+
+  // Modo alternativo de Lectura Continua (desplazamiento vertical suave para mensajes/folletos)
+  teleprompter: { ...DEFAULT_TELEPROMPTER },
+
+  startTeleprompter: ({ mensajeId = null, titulo = '', codigo = '', parrafos = [], startNumero = null, speedVhPerSec, autoPlay = true }) => set((state) => {
+    const cleanParrafos = Array.isArray(parrafos)
+      ? parrafos
+          .filter((p) => p && String(p.texto || '').trim())
+          .map((p, idx) => ({ numero: p.numero ?? idx + 1, texto: String(p.texto).trim() }))
+      : [];
+    if (cleanParrafos.length === 0) return {};
+
+    const now = Date.now();
+    const speed = clampTeleprompterSpeed(
+      speedVhPerSec ?? state.teleprompter?.speedVhPerSec ?? DEFAULT_TELEPROMPTER.speedVhPerSec
+    );
+    const fullTitle = `${codigo ? `${codigo} ` : ''}${titulo || ''}`.trim();
+    return {
+      titulo: fullTitle,
+      etiquetaSeccion: 'LECTURA CONTINUA',
+      showText: true,
+      isBlackout: false,
+      teleprompter: {
+        active: true,
+        playing: Boolean(autoPlay),
+        mensajeId,
+        titulo: String(titulo || ''),
+        codigo: String(codigo || ''),
+        parrafos: cleanParrafos,
+        speedVhPerSec: speed,
+        anchorOffsetVh: 0,
+        anchorTimestamp: now,
+        jumpToNumero: startNumero != null ? Number(startNumero) : -1,
+        hasJumpAnchor: startNumero != null,
+        manualSeq: (state.teleprompter?.manualSeq || 0) + 1,
+      },
+    };
+  }),
+
+  toggleTeleprompterPlay: () => set((state) => {
+    const tp = state.teleprompter;
+    if (!tp?.active) return {};
+    const now = Date.now();
+    const currentVh = computeTeleprompterOffsetVh(tp, now);
+    return {
+      teleprompter: {
+        ...tp,
+        playing: !tp.playing,
+        anchorOffsetVh: currentVh,
+        anchorTimestamp: now,
+        jumpToNumero: null,
+      },
+    };
+  }),
+
+  setTeleprompterSpeed: (nextSpeed) => set((state) => {
+    const tp = state.teleprompter || DEFAULT_TELEPROMPTER;
+    const speed = clampTeleprompterSpeed(nextSpeed);
+    const now = Date.now();
+    const currentVh = tp.active ? computeTeleprompterOffsetVh(tp, now) : 0;
+    return {
+      teleprompter: {
+        ...tp,
+        speedVhPerSec: speed,
+        anchorOffsetVh: currentVh,
+        anchorTimestamp: now,
+        jumpToNumero: null,
+      },
+    };
+  }),
+
+  nudgeTeleprompter: (deltaVh) => set((state) => {
+    const tp = state.teleprompter;
+    if (!tp?.active) return {};
+    const now = Date.now();
+    const currentVh = computeTeleprompterOffsetVh(tp, now);
+    const nextVh = currentVh + (Number(deltaVh) || 0);
+    return {
+      teleprompter: {
+        ...tp,
+        anchorOffsetVh: tp.hasJumpAnchor ? nextVh : Math.max(0, nextVh),
+        anchorTimestamp: now,
+        jumpToNumero: null,
+        manualSeq: (tp.manualSeq || 0) + 1,
+      },
+    };
+  }),
+
+  jumpTeleprompterToParagraph: (numero) => set((state) => {
+    const tp = state.teleprompter;
+    if (!tp?.active) return {};
+    const targetNum = Number(numero);
+    if (!Number.isFinite(targetNum)) return {};
+    return {
+      teleprompter: {
+        ...tp,
+        anchorOffsetVh: 0,
+        anchorTimestamp: Date.now(),
+        jumpToNumero: targetNum,
+        hasJumpAnchor: true,
+        manualSeq: (tp.manualSeq || 0) + 1,
+      },
+    };
+  }),
+
+  resetTeleprompterPosition: () => set((state) => {
+    const tp = state.teleprompter;
+    if (!tp?.active) return {};
+    return {
+      teleprompter: {
+        ...tp,
+        anchorOffsetVh: 0,
+        anchorTimestamp: Date.now(),
+        jumpToNumero: -1,
+        hasJumpAnchor: false,
+        manualSeq: (tp.manualSeq || 0) + 1,
+      },
+    };
+  }),
+
+  stopTeleprompter: () => set((state) => ({
+    teleprompter: {
+      ...DEFAULT_TELEPROMPTER,
+      speedVhPerSec: state.teleprompter?.speedVhPerSec ?? DEFAULT_TELEPROMPTER.speedVhPerSec,
+    },
   })),
 }));

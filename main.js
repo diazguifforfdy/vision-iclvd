@@ -4,6 +4,7 @@ const fs = require('fs');
 const { autoUpdater } = require('electron-updater');
 const AdmZip = require('adm-zip');
 const { RemoteServer } = require('./remote-server');
+const { syncBundledImagesNonDestructive, ensureUserSongsFile } = require('./persistent-data-sync');
 
 // Extensiones multimedia permitidas (imágenes y videos en bucle para fondos de proyección)
 const ALLOWED_IMAGE_EXTS = new Set([
@@ -273,6 +274,7 @@ const foldersFile = path.join(assetsRoot, 'folders.json');
 const bibleDir = path.join(assetsRoot, 'bible');
 const englishBibleFile = path.join(bibleDir, 'english-bible.json');
 const userMensajesDbPath = path.join(userDataRoot, 'data', 'mensajes.db');
+const syncStateFile = path.join(userDataRoot, 'sync-state.json');
 
 // Resuelve la ubicación de mensajes.db en orden de prioridad:
 //   1) Copia válida en userData/data/mensajes.db (importada por el usuario)
@@ -305,30 +307,34 @@ function ensureAppDirs() {
     fs.mkdirSync(imagesDir, { recursive: true });
     fs.mkdirSync(songsDir, { recursive: true });
 
-    // Seed: en empaquetado, copiar assets empaquetados (app.asar) a userData la primera vez
+    // En producción (app empaquetada), los datos del usuario viven fuera de la carpeta de instalación
+    // (userDataRoot). Al actualizar, fusiona novedades base sin sobrescribir ni borrar cambios locales.
     if (app.isPackaged) {
-      const bundledImages = path.join(__dirname, 'assets', 'images');
-      const bundledMeta = path.join(bundledImages, 'images.json');
-      if (!fs.existsSync(metadataFile) && fs.existsSync(bundledMeta)) {
-        try {
-          const meta = JSON.parse(fs.readFileSync(bundledMeta, 'utf8')) || [];
-          fs.writeFileSync(metadataFile, JSON.stringify(meta, null, 2));
-          for (const entry of (Array.isArray(meta) ? meta : [])) {
-            const src = path.join(bundledImages, entry.filename);
-            const dst = path.join(imagesDir, entry.filename);
-            if (fs.existsSync(src) && !fs.existsSync(dst)) {
-              fs.copyFileSync(src, dst);
-            }
-          }
-        } catch (e) {
-          console.warn('No se pudo sembrar imágenes empaquetadas:', e);
-        }
+      try {
+        syncBundledImagesNonDestructive({
+          bundledImagesDirs: [
+            path.join(process.resourcesPath, 'assets', 'images'),
+            path.join(__dirname, 'assets', 'images'),
+          ],
+          userImagesDir: imagesDir,
+          userMetadataFile: metadataFile,
+          syncStateFile,
+          allowedExts: ALLOWED_IMAGE_EXTS,
+        });
+      } catch (e) {
+        console.warn('No se pudo sincronizar imágenes base:', e);
       }
-      const bundledSongs = path.join(__dirname, 'assets', 'songs', 'songs.json');
-      if (!fs.existsSync(songsFile) && fs.existsSync(bundledSongs)) {
-        try { fs.copyFileSync(bundledSongs, songsFile); } catch (e) {
-          console.warn('No se pudo sembrar canciones empaquetadas:', e);
-        }
+
+      try {
+        ensureUserSongsFile({
+          bundledSongsFiles: [
+            path.join(process.resourcesPath, 'assets', 'songs', 'songs.json'),
+            path.join(__dirname, 'assets', 'songs', 'songs.json'),
+          ],
+          userSongsFile: songsFile,
+        });
+      } catch (e) {
+        console.warn('No se pudo inicializar canciones base:', e);
       }
 
       // Solo limpia copias corruptas/vacías (< 100 KB) en userData; conserva bases válidas importadas.
@@ -343,13 +349,13 @@ function ensureAppDirs() {
           console.warn('No se pudo verificar mensajes.db en userData:', e);
         }
       }
-    }
-
-    if (!fs.existsSync(metadataFile)) {
-      fs.writeFileSync(metadataFile, JSON.stringify([]));
-    }
-    if (!fs.existsSync(songsFile)) {
-      fs.writeFileSync(songsFile, JSON.stringify([]));
+    } else {
+      if (!fs.existsSync(metadataFile)) {
+        fs.writeFileSync(metadataFile, JSON.stringify([]));
+      }
+      if (!fs.existsSync(songsFile)) {
+        fs.writeFileSync(songsFile, JSON.stringify({ songs: [], songbooks: [], deleted: [], hidden: [] }, null, 2));
+      }
     }
   } catch (err) {
     console.error('Error creando carpeta de datos:', err);

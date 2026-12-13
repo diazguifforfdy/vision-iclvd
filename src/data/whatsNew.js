@@ -1,22 +1,22 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.9.3',
-  titulo: 'Vision ICLVD v1.9.3',
-  subtitulo: 'Índice Local Normalizado y Auto-Actualizable para Copiloto IA (Biblia, Alabanzas, Folletos y Vocabulario)',
+  version: '1.0.0',
+  titulo: 'Vision ICLVD v1.0.0',
+  subtitulo: 'Lectura Continua de Folletos, Persistencia Segura en Actualizaciones y Copiloto IA Offline de Baja Latencia',
   puedesHacer: [
-    'Consultar citas bíblicas, lectura en vivo, alabanzas y títulos/códigos de folletos en < 1 ms gracias al índice local normalizado en memoria sin duplicar las fuentes de verdad.',
-    'Editar, agregar o importar alabanzas y bases de folletos (mensajes.db) mientras el índice del Copiloto se sincroniza automáticamente en segundo plano sin congelar equipos básicos.',
-    'Aprovechar el vocabulario doctrinal y bíblico indexado para corregir automáticamente distorsiones fonéticas frecuentes del reconocimiento de voz y mejorar la detección de temas.',
-    'Ver el estado de sincronización del índice local (versículos, cantos, folletos y términos) dentro de Ajustes IA en modo 100% offline.',
+    'Activar el modo alternativo Lectura Continua en cualquier mensaje o folleto para proyectar un desplazamiento vertical suave con Play/Pausa (Espacio), velocidad ajustable e intervención manual (Subir/Bajar, Ir aquí o rueda del mouse).',
+    'Actualizar el software con tranquilidad: las alabanzas nuevas, correcciones en himnarios nativos e imágenes locales de cada PC se conservan intactas en la ruta persistente externa y se fusionan con las novedades base.',
+    'Usar el Copiloto IA 100% offline con índice local auto-actualizable, perfiles DSP en caliente (Voz sin ruido vs. Alabanza/Mixto) y adaptación automática según el equipo.',
+    'Proyectar con escala adaptativa de cabina, estrofas de 2 versos, versículos segmentados y Biblia Bilingüe Palabra × Palabra.',
   ],
   correcciones: [
-    'Caché LRU de consultas FTS5 sobre mensajes.db que se invalida automáticamente al recargar o importar una nueva base de datos.',
-    'El Copiloto IA siempre consulta el catálogo completo de alabanzas aunque haya un himnario específico filtrado en cabina.',
+    'Las correcciones y altas de alabanzas realizadas dentro de himnarios nativos ahora se persisten y prevalecen sobre el catálogo base al actualizar.',
+    'La sincronización de imágenes base suma únicamente novedades sin sobrescribir archivos locales ni re-agregar imágenes eliminadas, sin crear respaldos acumulativos.',
   ],
   tenEnCuenta: [
-    'El índice se construye en segundo plano al iniciar y solo regenera las secciones cuya huella cambie, manteniendo bajo consumo de memoria en equipos básicos.',
-    'Todas las consultas del índice funcionan 100% offline sin reentrenar modelos de IA.',
+    'Al proyectar cualquier diapositiva, versículo o alabanza en modo normal, Lectura Continua se desactiva automáticamente conservando tu velocidad preferida.',
+    'Todos los datos propios del usuario se almacenan fuera de la carpeta de instalación (userData) en modo 100% offline.',
   ],
 };
 
