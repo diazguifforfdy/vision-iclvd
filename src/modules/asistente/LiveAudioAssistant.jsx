@@ -663,7 +663,6 @@ export default function LiveAudioAssistant({
     autoMode,
     servicePhase,
     autoJumpOnDetect,
-    modoBilingue,
     onProjectVerse,
     onOpenBibleVerse,
     onSelectSong,

@@ -1,4 +1,7 @@
-## Vision ICLVD v1.0.1 — Fondos Offline, Extracción en Cascada, Persistencia en Mensajes y Mejoras en Remoto WiFi
+## Vision ICLVD v1.0.2 — Corrección de inicio + Mejoras de v1.0.1
+
+### Corrección incluida
+- Corregido el error de renderizado al iniciar (`modoBilingue is not defined`) originado por una dependencia huérfana en el Copiloto IA.
 
 ### Novedades destacadas
 - **Fondos Offline y Salida Rápida en YouTube:**

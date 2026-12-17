@@ -1,8 +1,8 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.0.1',
-  titulo: 'Vision ICLVD v1.0.1',
+  version: '1.0.2',
+  titulo: 'Vision ICLVD v1.0.2',
   subtitulo: 'Fondos Offline y Bucle MP4, Extracción en Cascada de Alabanzas, Persistencia en Mensajes y Mejoras en Remoto WiFi',
   puedesHacer: [
     'Priorizar fondos locales, videos MP4 en bucle continuo sin audio y Ambientes Dinámicos 100% offline, con salida rápida ante Error 153 de YouTube sin bloquear la vista previa.',
