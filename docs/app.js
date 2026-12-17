@@ -178,14 +178,28 @@
     }
   }
 
+  function compareTagSemver(tagA, tagB) {
+    const pa = String(tagA || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+    const pb = String(tagB || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i += 1) {
+      if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+      if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+    }
+    return 0;
+  }
+
   async function fetchLatestRelease() {
     applyReleaseInfo({
       tag: fallback.tag,
       title: fallback.name.replace(/^Vision ICLVD\s+v[\d.]+\s*[—-]\s*/i, ''),
       date: fallback.date,
       sizeMB: fallback.sizeMB,
-      downloadUrl: fallback.downloadUrl,
-      winExe: fallback.downloadUrl,
+      downloadUrl: fallback.winExe || fallback.downloadUrl,
+      winExe: fallback.winExe || fallback.downloadUrl,
+      macArmDmg: fallback.macArmDmg || null,
+      macIntelDmg: fallback.macIntelDmg || null,
+      macDmg: fallback.macArmDmg || fallback.macIntelDmg || null,
+      linuxAppImage: fallback.linuxAppImage || null,
     });
 
     if (!cfg.repoOwner || !cfg.repoName) return;
@@ -193,10 +207,20 @@
     try {
       const res = await fetch(
         `https://api.github.com/repos/${cfg.repoOwner}/${cfg.repoName}/releases/latest`,
-        { headers: { Accept: 'application/vnd.github+json' } }
+        { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' }
       );
       if (!res.ok) return;
       const data = await res.json();
+
+      // Si GitHub Actions aún está compilando una versión más reciente que /releases/latest,
+      // no degradar la página a una versión anterior ni mezclar tags con nombres de archivo.
+      if (data.tag_name && fallback.tag && compareTagSemver(data.tag_name, fallback.tag) < 0) {
+        const prevRes = await fetch(
+          `https://api.github.com/repos/${cfg.repoOwner}/${cfg.repoName}/releases/tags/${encodeURIComponent(data.tag_name)}`,
+          { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' }
+        );
+        if (!prevRes.ok) return;
+      }
 
       const assets = Array.isArray(data.assets) ? data.assets : [];
       const exeAsset = assets.find((a) => /\.exe$/i.test(a.name || '') && !/blockmap/i.test(a.name || ''));
@@ -205,12 +229,15 @@
       const macGenericDmg = macArmDmg || macIntelDmg || assets.find((a) => /\.dmg$/i.test(a.name || ''));
       const linuxAsset = assets.find((a) => /\.AppImage$/i.test(a.name || ''));
 
+      // Solo aplicar el release remoto cuando ya tiene su instalador compilado y publicado
+      if (!exeAsset && !macGenericDmg && !linuxAsset) return;
+
       applyReleaseInfo({
         tag: data.tag_name || fallback.tag,
         title: (data.name || fallback.name).replace(/^Vision ICLVD\s+v[\d.]+\s*[—-]\s*/i, ''),
         date: data.published_at || fallback.date,
         sizeMB: exeAsset ? formatBytesMB(exeAsset.size) : fallback.sizeMB,
-        downloadUrl: exeAsset ? exeAsset.browser_download_url : data.html_url || fallback.downloadUrl,
+        downloadUrl: exeAsset ? exeAsset.browser_download_url : (fallback.winExe || fallback.downloadUrl),
         winExe: exeAsset ? exeAsset.browser_download_url : null,
         macArmDmg: macArmDmg ? macArmDmg.browser_download_url : null,
         macIntelDmg: macIntelDmg ? macIntelDmg.browser_download_url : null,

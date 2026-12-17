@@ -13,12 +13,20 @@ window.VISION_CONFIG = {
   fallbackRelease: {
     tag: 'v1.0.2',
     name: 'Vision ICLVD v1.0.2 — Fondos Offline, Extracción en Cascada, Persistencia en Mensajes y Remoto WiFi',
-    date: '2026-12-15',
+    date: '2026-12-17',
     sizeMB: '150.0 MB',
     downloadUrl:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/latest/download/Vision-ICLVD-Setup-1.0.2.exe',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.2/Vision-ICLVD-Setup-1.0.2.exe',
+    winExe:
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.2/Vision-ICLVD-Setup-1.0.2.exe',
+    macArmDmg:
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.2/Vision-ICLVD-1.0.2-arm64.dmg',
+    macIntelDmg:
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.2/Vision-ICLVD-1.0.2.dmg',
+    linuxAppImage:
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.2/Vision-ICLVD-1.0.2.AppImage',
     releaseUrl:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/latest',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/tag/v1.0.2',
   },
 
   // === ENLACES DE TU COMUNIDAD Y SOPORTE ===

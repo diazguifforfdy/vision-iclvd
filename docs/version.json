@@ -2,13 +2,14 @@
   "version": "1.0.2",
   "tag": "v1.0.2",
   "releaseName": "Vision ICLVD v1.0.2",
-  "releaseDate": "2026-12-15",
+  "releaseDate": "2026-12-17",
   "downloadUrl": "https://vision-iclvd.vercel.app/",
   "downloads": {
-    "win": "https://github.com/diazguifforfdy/vision-iclvd/releases/latest/download/Vision-ICLVD-Setup-1.0.2.exe",
-    "mac": "https://github.com/diazguifforfdy/vision-iclvd/releases/latest",
-    "linux": "https://github.com/diazguifforfdy/vision-iclvd/releases/latest",
+    "win": "https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.2/Vision-ICLVD-Setup-1.0.2.exe",
+    "mac": "https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.2/Vision-ICLVD-1.0.2-arm64.dmg",
+    "macIntel": "https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.2/Vision-ICLVD-1.0.2.dmg",
+    "linux": "https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.2/Vision-ICLVD-1.0.2.AppImage",
     "page": "https://vision-iclvd.vercel.app/"
   },
-  "releaseNotes": "## Vision ICLVD v1.0.2\n- **Fondos Offline y YouTube:** prioridad a fondos locales, videos MP4 en bucle sin audio y salida rápida ante Error 153 sin bloquear la vista previa.\n- **Nueva Alabanza en Cascada:** extracción automática (subtítulos CC → descripción limpia → título) y transcripción de audio en segundo plano con separación vocal opcional.\n- **Mensajes con Memoria de Sesión:** conserva folleto, filtros, párrafo En Vivo y posición de scroll al cambiar de pestaña.\n- **Copiloto IA (Solo ES) y Biblia Limpia:** detección bíblica exclusiva en español con protección frente a cambios manuales e interfaz de Biblia más discreta.\n- **Remoto WiFi y Portal del Pastor:** búsqueda rápida de alabanzas/Biblia, estado En Vivo / Siguiente, confirmación visual y nuevos atajos de Chat Interno."
+  "releaseNotes": "## Vision ICLVD v1.0.2\n- **Corrección de inicio:** solucionado el error `modoBilingue is not defined` al arrancar la aplicación.\n- **Fondos Offline y YouTube:** prioridad a fondos locales, videos MP4 en bucle sin audio y salida rápida ante Error 153 sin bloquear la vista previa.\n- **Nueva Alabanza en Cascada:** extracción automática (subtítulos CC → descripción limpia → título) y transcripción de audio en segundo plano con separación vocal opcional.\n- **Mensajes con Memoria de Sesión:** conserva folleto, filtros, párrafo En Vivo y posición de scroll al cambiar de pestaña.\n- **Copiloto IA (Solo ES) y Biblia Limpia:** detección bíblica exclusiva en español con protección frente a cambios manuales e interfaz de Biblia más discreta.\n- **Remoto WiFi y Portal del Pastor:** búsqueda rápida de alabanzas/Biblia, estado En Vivo / Siguiente, confirmación visual y nuevos atajos de Chat Interno."
 }
