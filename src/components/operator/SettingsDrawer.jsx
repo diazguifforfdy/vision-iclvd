@@ -654,7 +654,7 @@ export default function SettingsDrawer({
               <div className="min-w-0">
                 <h3 className="text-base font-bold text-zinc-100">Vision ICLVD</h3>
                 <p className="text-xs text-zinc-400">
-                  v{versionApp || '1.4.0'} · Software de proyección ministerial, 100% offline y gratuito
+                  v{versionApp || '1.0.1'} · Software de proyección ministerial, 100% offline y gratuito
                 </p>
               </div>
             </div>
@@ -703,7 +703,7 @@ export default function SettingsDrawer({
               <div className="p-3.5 rounded-xl bg-zinc-900/50 border border-white/[0.06] space-y-1">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">Quién lo desarrolló</div>
                 <p className="text-zinc-300">
-                  Creado y mantenido de forma independiente por <strong className="text-white">Guifforf Diaz</strong> como una ofrenda de servicio técnico para la edificación del Cuerpo de Cristo.
+                  Creado y mantenido de forma independiente por <strong className="text-white">Guiffor Diaz</strong> como una ofrenda de servicio técnico para la edificación del Cuerpo de Cristo.
                 </p>
               </div>
 
@@ -773,7 +773,7 @@ export default function SettingsDrawer({
               </span>
             </div>
             <p className="text-xs text-zinc-400 leading-relaxed">
-              Versión instalada: <span className="font-mono text-zinc-200 font-semibold">v{versionApp || '1.2.1'}</span> ·
+              Versión instalada: <span className="font-mono text-zinc-200 font-semibold">v{versionApp || '1.0.1'}</span> ·
               El sistema verifica automáticamente al iniciar, cada 15 minutos y al reconectar WiFi, mostrándote las novedades antes de instalar.
             </p>
             <div className="flex flex-wrap gap-2">
@@ -782,7 +782,7 @@ export default function SettingsDrawer({
                   const r = await window.electronAPI?.checkForUpdates?.();
                   if (r && r.error) mostrarAviso(r.error);
                   else if (r && r.available) mostrarAviso(`Nueva versión v${r.version} encontrada. Abriendo novedades...`);
-                  else mostrarAviso(`Ya tienes la última versión instalada (v${r?.currentVersion || versionApp || '1.2.1'}).`);
+                  else mostrarAviso(`Ya tienes la última versión instalada (v${r?.currentVersion || versionApp || '1.0.1'}).`);
                 }}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-zinc-700 hover:bg-zinc-600 text-white text-xs font-semibold transition"
               >

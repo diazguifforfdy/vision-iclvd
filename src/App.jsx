@@ -96,6 +96,7 @@ import {
   encodeMediaFilename,
   extractYouTubeId,
   buildYouTubeFondo,
+  buildYouTubeWatchUrl,
 } from './utils/mediaUtils';
 import {
   normalizarNombreHimnario,
@@ -380,8 +381,9 @@ function Operador() {
   const [activeTab, setActiveTab] = useState('canciones');
   const [searchCanciones, setSearchCanciones] = useState('');
   const [searchBiblia, setSearchBiblia] = useState('');
-  const [showBibleGrid, setShowBibleGrid] = useState(true);
   const [segmentLongVerses, setSegmentLongVerses] = useState(true);
+  const [lastManualActionAt, setLastManualActionAt] = useState(0);
+  const markManualAction = () => setLastManualActionAt(Date.now());
   const [uiScale, setUiScale] = useState(() => {
     try { return window.localStorage.getItem('vision_ui_scale') || 'auto'; } catch { return 'auto'; }
   });
@@ -767,6 +769,7 @@ function Operador() {
       mostrarAviso('Enlace de YouTube no válido. Pega una URL como https://youtu.be/... o youtube.com/watch?v=...');
       return;
     }
+    setYoutubeUrlInput(buildYouTubeWatchUrl(id));
     if (modo === 'fondo') {
       const bg = buildYouTubeFondo(id, { muted: true, darkVeil: true });
       setFondo(bg);
@@ -787,6 +790,27 @@ function Operador() {
       mostrarAviso('Video de YouTube proyectado en modo Presentación (con audio en el proyector).');
     }
     setShowYoutubePanel(false);
+  };
+
+  const abrirYoutubeExterno = (rawOrId) => {
+    const url = buildYouTubeWatchUrl(rawOrId || youtubeUrlInput);
+    if (!url) {
+      mostrarAviso('Pega primero un enlace o ID de YouTube válido.');
+      return;
+    }
+    if (window.electronAPI?.openExternal) {
+      window.electronAPI.openExternal(url);
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const usarAmbienteLocalDesdeYoutube = () => {
+    setFondo('');
+    setAmbientePreset('aurora-nocturna');
+    setEstado({ pieFoto: '' });
+    setShowYoutubePanel(false);
+    mostrarAviso('Cambiado a Ambiente Dinámico local (100% offline).');
   };
 
   // Fija un fondo como predeterminado para todo el culto
@@ -1160,9 +1184,10 @@ function Operador() {
   );
 
   // Proyecta una estrofa por índice: limpia acordes en proyector, conserva acordes y siguiente diapositiva en Stage/Atril
-  const proyectarEstrofa = (song, index) => {
+  const proyectarEstrofa = (song, index, { manual = true } = {}) => {
     const detailed = extraerEstrofasDetalladas(song);
     if (!detailed.length || index < 0 || index >= detailed.length) return;
+    if (manual) markManualAction();
     const current = detailed[index];
     const next = index + 1 < detailed.length ? detailed[index + 1] : null;
     enviarTexto(current.texto, song?.titulo || song?.ti || '', {
@@ -1176,6 +1201,7 @@ function Operador() {
 
   // Proyecta un versículo (completo o por segmento ordenado) e informa el siguiente al Stage Display
   const proyectarVersiculo = async (book, chapter, verseNum, spanishText, partInfo = null) => {
+    markManualAction();
     const partSuffix = partInfo && partInfo.totalParts > 1 ? ` (${partInfo.partIdx + 1}/${partInfo.totalParts})` : '';
     const refEs = `${book} ${chapter}:${verseNum}${partSuffix}`;
     const nextVerseText =
@@ -1253,6 +1279,19 @@ function Operador() {
   // ═══════════════════════════════════════════════════════════════════════
   // EFECTO: SINCRONIZAR ESTADO HACIA CONTROL REMOTO WIFI Y ATRIL DE MÚSICOS
   // ═══════════════════════════════════════════════════════════════════════
+  useEffect(() => {
+    if (!remoteStatus.running || !window.electronAPI?.remote?.syncSongs) return;
+    const compact = (fullSongsCatalog || []).map((s) => ({
+      id: s.id,
+      titulo: s.titulo || s.ti || '',
+      autor: s.autor || '',
+      tono: s.tono || '',
+      himnario: s.himnario || s.source || '',
+      preview: stripChords(extraerLetraCancion(s)).replace(/\s+/g, ' ').slice(0, 120),
+    }));
+    window.electronAPI.remote.syncSongs(compact);
+  }, [remoteStatus.running, fullSongsCatalog]);
+
   useEffect(() => {
     if (!remoteStatus.running || !window.electronAPI?.remote?.syncState) return;
     const slides =
@@ -1793,6 +1832,7 @@ function Operador() {
 
   const activarItemListaCulto = (item) => {
     if (!item) return;
+    markManualAction();
     if (item.tipo === 'alabanza' && item.data?.cancion) {
       setCancionSeleccionada(item.data.cancion);
       setShowForm(false);
@@ -1822,25 +1862,37 @@ function Operador() {
   const remoteCmdHandlerRef = useRef(null);
   remoteCmdHandlerRef.current = ({ action, payload } = {}) => {
     if (action === 'toggle-blackout') {
+      markManualAction();
       toggleBlackout();
     } else if (action === 'toggle-text') {
+      markManualAction();
       toggleText();
     } else if (action === 'clear') {
+      markManualAction();
       setEstado({ texto: '', titulo: '', textoSecundario: '', tituloSecundario: '', textoConAcordes: '' });
     } else if (action === 'alert-show' && payload?.texto) {
       setAlertaEmergencia({ visible: true, texto: String(payload.texto) });
     } else if (action === 'alert-hide') {
       setAlertaEmergencia({ visible: false, texto: '' });
     } else if (action === 'select-setlist') {
+      markManualAction();
       const target =
         (payload?.id && listaCulto.find((it) => it.id === payload.id)) ||
         (typeof payload?.index === 'number' ? listaCulto[payload.index] : null);
       if (target) activarItemListaCulto(target);
     } else if (action === 'add-to-setlist' && payload && typeof payload === 'object') {
+      const matchedSong =
+        payload.tipo === 'alabanza'
+          ? (fullSongsCatalog || []).find(
+              (s) =>
+                (payload.songId != null && String(s.id) === String(payload.songId)) ||
+                (payload.titulo && normalizarBusqueda(s.titulo) === normalizarBusqueda(payload.titulo))
+            )
+          : null;
       agregarAListaCulto({
         tipo: payload.tipo || 'evento',
-        titulo: String(payload.titulo || 'Nota del Pastor'),
-        subtitulo: String(payload.subtitulo || 'Agregado desde Portal del Pastor'),
+        titulo: String(payload.titulo || matchedSong?.titulo || 'Nota del Pastor'),
+        subtitulo: String(payload.subtitulo || (matchedSong ? matchedSong.autor || 'Alabanza (Remoto)' : 'Agregado desde Portal del Pastor')),
         responsable: String(payload.responsable || 'Pastor'),
         notas: String(payload.notas || ''),
         duracionMin: Number(payload.duracionMin) || (payload.tipo === 'mensaje' ? 35 : 5),
@@ -1848,23 +1900,63 @@ function Operador() {
         book: payload.book || '',
         chapter: payload.chapter || null,
         verse: payload.verse || null,
-        data: payload.texto
-          ? {
-              libro: payload.book,
-              capitulo: payload.chapter,
-              versiculo: payload.verse,
-              texto: payload.texto,
-              tituloProyectado: payload.titulo,
-            }
-          : undefined,
+        data: matchedSong
+          ? { cancion: matchedSong }
+          : payload.texto
+            ? {
+                libro: payload.book,
+                capitulo: payload.chapter,
+                versiculo: payload.verse,
+                texto: payload.texto,
+                tituloProyectado: payload.titulo,
+              }
+            : undefined,
       });
-      mostrarAviso(`📖 Pastor agregó a Lista de Culto: ${payload.titulo || 'Nuevo elemento'}`);
+      mostrarAviso(`📋 Agregado a Lista de Culto: ${payload.titulo || matchedSong?.titulo || 'Nuevo elemento'}`);
+    } else if (action === 'remote-select-song' && payload) {
+      const matched = (fullSongsCatalog || []).find(
+        (s) =>
+          (payload.id != null && String(s.id) === String(payload.id)) ||
+          (payload.titulo && normalizarBusqueda(s.titulo) === normalizarBusqueda(payload.titulo))
+      );
+      if (matched) {
+        markManualAction();
+        setCancionSeleccionada(matched);
+        setShowForm(false);
+        setActiveTab('canciones');
+        if (payload.project !== false) {
+          proyectarEstrofa(matched, 0);
+          mostrarAviso(`🎵 Remoto proyectó: ${matched.titulo}`);
+        } else {
+          mostrarAviso(`🎵 Remoto abrió: ${matched.titulo}`);
+        }
+      }
+    } else if (action === 'remote-project-bible' && payload?.book) {
+      const book = String(payload.book);
+      const chapter = Number(payload.chapter) || 1;
+      const verse = Number(payload.verse) || 1;
+      const resolvedBook = bibliaData.find((b) => b.book === book);
+      const resolvedText =
+        String(payload.text || '').trim() ||
+        resolvedBook?.chapters?.find((c) => c.chapter === chapter)?.verses?.[verse - 1] ||
+        '';
+      if (resolvedText) {
+        markManualAction();
+        setActiveTab('biblias');
+        setSelectedBook(book);
+        setSelectedChapter(chapter);
+        setSelectedVerse(verse);
+        proyectarVersiculo(book, chapter, verse, resolvedText);
+        mostrarAviso(`📖 Remoto proyectó: ${book} ${chapter}:${verse}`);
+      }
     } else if (action === 'pastor-project' && payload?.texto) {
+      markManualAction();
       enviarTexto(String(payload.texto), String(payload.titulo || ''), {
         etiquetaSeccion: String(payload.etiquetaSeccion || 'PASTOR'),
       });
       mostrarAviso(`📖 Proyectado desde Portal del Pastor: ${payload.titulo || ''}`);
     } else if (action === 'select-slide' && typeof payload?.index === 'number') {
+      markManualAction();
       if (activeTab === 'biblias' && currentChapterVerses[payload.index]) {
         const vNum = payload.index + 1;
         setSelectedVerse(vNum);
@@ -1873,6 +1965,7 @@ function Operador() {
         proyectarEstrofa(cancionSeleccionada, payload.index);
       }
     } else if (action === 'next' || action === 'prev') {
+      markManualAction();
       const delta = action === 'next' ? 1 : -1;
       if (activeTab === 'biblias' && currentChapterVerses.length > 0) {
         const nextV = Math.max(1, Math.min(currentChapterVerses.length, selectedVerse + delta));
@@ -2631,35 +2724,47 @@ function Operador() {
                       </span>
                     </div>
 
-                    {/* Barra unificada única de acciones Multimedia (sin duplicados) */}
+                    {/* Barra unificada única de acciones Multimedia (offline-first: locales y ambientes primero) */}
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={importImages}
-                        title={`Subir fotos o videos desde tu PC a la carpeta «${getTargetMediaFolder()}»`}
+                        title={`Subir fotos o videos MP4 desde tu PC a la carpeta «${getTargetMediaFolder()}» (100% offline)`}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-sm"
                       >
                         <Plus size={13} /> Subir Archivo
                       </button>
                       <button
                         type="button"
-                        onClick={() => setShowOnlineMediaModal(true)}
-                        title="Buscar fotos HD, mapas bíblicos y videos en Pexels, Unsplash y catálogo libre"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/40 text-sky-200 text-xs font-bold transition"
+                        onClick={() => setImageCategoryFilter('✨ Ambientes')}
+                        title="Usar Ambientes Dinámicos integrados (100% offline, sin depender de internet)"
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition ${
+                          imageCategoryFilter === '✨ Ambientes'
+                            ? 'bg-emerald-500/20 border-emerald-500/45 text-emerald-200'
+                            : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-zinc-200'
+                        }`}
                       >
-                        <Globe size={13} /> Pexels · Unsplash
+                        <Sparkles size={12} /> Ambientes
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowOnlineMediaModal(true)}
+                        title="Opcional (requiere internet): buscar fotos en Pexels o Unsplash"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/[0.03] hover:bg-sky-600/20 border border-white/[0.08] hover:border-sky-500/35 text-zinc-400 hover:text-sky-200 text-xs font-medium transition"
+                      >
+                        <Globe size={12} /> Online
                       </button>
                       <button
                         type="button"
                         onClick={() => setShowYoutubePanel((v) => !v)}
                         title="Reproducir un enlace de video de YouTube en el proyector o como fondo"
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition ${
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition ${
                           showYoutubePanel
                             ? 'bg-red-600 border-red-500 text-white'
                             : 'bg-red-500/10 hover:bg-red-500/20 border-red-500/35 text-red-200'
                         }`}
                       >
-                        <Youtube size={14} /> YouTube
+                        <Youtube size={13} /> YouTube
                       </button>
                       <button
                         type="button"
@@ -2706,32 +2811,59 @@ function Operador() {
                     </div>
                   </div>
 
-                  {/* Panel desplegable de Video de YouTube */}
+                  {/* Panel desplegable de Video de YouTube con normalización de ID y salida rápida ante Error 153 */}
                   {showYoutubePanel && (
-                    <div className="p-3 rounded-xl bg-red-950/25 border border-red-500/30 flex flex-wrap items-center gap-2">
-                      <Youtube size={16} className="text-red-400 shrink-0" />
-                      <input
-                        type="text"
-                        value={youtubeUrlInput}
-                        onChange={(e) => setYoutubeUrlInput(e.target.value)}
-                        onKeyDown={(e) => { if (e.key === 'Enter') proyectarYoutube('presentacion'); }}
-                        placeholder="Pega el enlace de YouTube (https://youtu.be/... o youtube.com/watch?v=...)"
-                        className="flex-1 min-w-[220px] h-9 bg-zinc-950/90 border border-red-500/30 rounded-lg px-3 text-xs text-white outline-none focus:border-red-400"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => proyectarYoutube('presentacion')}
-                        className="h-9 px-3 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
-                      >
-                        <Play size={13} /> Proyectar (Con Audio)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => proyectarYoutube('fondo')}
-                        className="h-9 px-3 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-100 text-xs font-bold inline-flex items-center gap-1.5 transition"
-                      >
-                        <Layers size={13} /> Fondo Silenciado
-                      </button>
+                    <div className="p-3 rounded-xl bg-red-950/25 border border-red-500/30 space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Youtube size={16} className="text-red-400 shrink-0" />
+                        <input
+                          type="text"
+                          value={youtubeUrlInput}
+                          onChange={(e) => setYoutubeUrlInput(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') proyectarYoutube('presentacion'); }}
+                          placeholder="Pega cualquier enlace o ID de YouTube (watch, youtu.be, shorts, live, embed)..."
+                          className="flex-1 min-w-[220px] h-9 bg-zinc-950/90 border border-red-500/30 rounded-lg px-3 text-xs text-white outline-none focus:border-red-400"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => proyectarYoutube('presentacion')}
+                          className="h-9 px-3 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
+                        >
+                          <Play size={13} /> Proyectar (Con Audio)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => proyectarYoutube('fondo')}
+                          className="h-9 px-3 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-100 text-xs font-bold inline-flex items-center gap-1.5 transition"
+                        >
+                          <Layers size={13} /> Fondo Silenciado
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+                        <span>
+                          {extractYouTubeId(youtubeUrlInput)
+                            ? `ID normalizado: ${extractYouTubeId(youtubeUrlInput)} · Si YouTube restringe la inserción (Error 153), usa salida rápida:`
+                            : 'Para fondos continuos sin cortes se recomienda video MP4 local o Ambiente Dinámico.'}
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => abrirYoutubeExterno(youtubeUrlInput)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-200 text-[11px] font-semibold transition"
+                            title="Abrir este video en tu navegador externo"
+                          >
+                            <ExternalLink size={11} /> Abrir en navegador
+                          </button>
+                          <button
+                            type="button"
+                            onClick={usarAmbienteLocalDesdeYoutube}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/35 text-emerald-200 text-[11px] font-semibold transition"
+                            title="Usar fondo/ambiente local sin internet"
+                          >
+                            <Sparkles size={11} /> Ambiente local
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   )}
 
@@ -2778,137 +2910,106 @@ function Operador() {
                 </div>
               ) : (
                 <>
-                  <div>
-                    <h2 className="text-base font-semibold text-white leading-snug whitespace-normal break-words">
-                      {selectedBook}
-                    </h2>
-                    <p className="text-[10px] text-zinc-500 uppercase mt-1 tracking-wider truncate">
-                      {`Capítulo ${selectedChapter}`}
-                    </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-baseline gap-2 min-w-0">
+                      <h2 className="text-base font-semibold text-white leading-snug truncate">
+                        {selectedBook}
+                      </h2>
+                      <span className="text-[11px] text-zinc-400 font-medium shrink-0">
+                        Cap. {selectedChapter}
+                      </span>
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.05] text-zinc-400 shrink-0">
+                        {ntBooks.has(selectedBook) ? 'NT' : 'AT'}
+                      </span>
+                    </div>
+
+                    {activeTab === 'biblias' && (
+                      <div className="flex flex-wrap gap-1.5 items-center">
+                        {/* Segmentación de versículos largos (discreto) */}
+                        <button
+                          type="button"
+                          onClick={() => setSegmentLongVerses((v) => !v)}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition ${
+                            segmentLongVerses
+                              ? 'bg-teal-500/15 border-teal-500/35 text-teal-200'
+                              : 'bg-white/[0.03] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.07]'
+                          }`}
+                          title="Divide versículos bíblicos largos en párrafos cortos ordenados (1/2, 2/2...)"
+                        >
+                          <Scissors size={11} className="opacity-80" /> {segmentLongVerses ? 'Segmentar ON' : 'Completo'}
+                        </button>
+
+                        {/* Modo Estudio: Conexiones Biblia <-> Folletos (icono y estilo discretos) */}
+                        <button
+                          type="button"
+                          onClick={() => setShowEstudioModal(true)}
+                          title="Ver en qué folletos se cita este pasaje bíblico y armar bosquejo de estudio"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-white/[0.1] bg-white/[0.04] hover:border-amber-500/35 hover:bg-amber-500/10 text-zinc-300 hover:text-amber-200 text-[11px] font-medium transition"
+                        >
+                          <Sparkles size={11} className="text-amber-400/75" /> Estudio
+                        </button>
+
+                        {/* Control Bilingüe Español arriba / Inglés abajo (discreto) */}
+                        <button
+                          type="button"
+                          onClick={() => setEstado({ modoBilingue: !modoBilingue })}
+                          title="Proyectar Español arriba e Inglés (KJV) debajo en cada versículo"
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition ${
+                            modoBilingue
+                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                              : 'bg-white/[0.03] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.07]'
+                          }`}
+                        >
+                          <Languages size={11} className="opacity-80" />
+                          {modoBilingue ? 'ES + EN ON' : 'ES + EN'}
+                        </button>
+
+                        {modoBilingue && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEstado({
+                                  bilingualModeType: bilingualModeType === 'palabra' ? 'bloque' : 'palabra',
+                                })
+                              }
+                              title="Alternar entre Bloque (ES arriba / EN abajo) y Palabra × Palabra (ES arriba / EN debajo en MAYÚSCULAS)"
+                              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition ${
+                                bilingualModeType === 'palabra'
+                                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                                  : 'bg-white/[0.03] border-white/[0.08] text-zinc-300 hover:bg-white/[0.07]'
+                              }`}
+                            >
+                              {bilingualModeType === 'palabra' ? 'Palabra × Palabra' : 'Bloque ES/EN'}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={importarBibliaIngles}
+                              title={englishBibleReady ? 'Biblia en inglés cargada offline (clic para cambiar archivo JSON)' : 'Importar archivo JSON de Biblia en inglés (KJV/NIV/ESV) para uso 100% offline'}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.07] text-[11px] text-zinc-400 hover:text-zinc-200 transition"
+                            >
+                              <Upload size={11} className="opacity-80" />
+                              {englishBibleReady ? 'EN ✓' : loadingEnglishChapter ? 'Cargando…' : 'EN JSON'}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
                   {activeTab === 'biblias' && (
-                    <div className="flex flex-wrap gap-2 items-center">
-                      <div className="text-[10px] uppercase tracking-[0.25em] text-zinc-500">Testamento:</div>
-                      <div className="text-[10px] px-2 py-1 rounded-full bg-white/[0.06] text-zinc-300">
-                        {ntBooks.has(selectedBook) ? 'Nuevo Testamento' : 'Antiguo Testamento'}
-                      </div>
-                      <select 
-                        value={selectedChapter}
-                        onChange={(e) => setSelectedChapter(Number(e.target.value))}
-                        className="bg-white/[0.05] border border-white/[0.1] rounded-lg text-xs px-2 py-1 outline-none"
-                      >
-                        {bibliaData.find(b => b.book === selectedBook)?.chapters?.map(c => (
-                          <option key={c.chapter} value={c.chapter} className="bg-zinc-900">Cap. {c.chapter}</option>
-                        )) || <option value="1">1</option>}
-                      </select>
-                      <select
-                        value={selectedVerse}
-                        onChange={(e) => setSelectedVerse(Number(e.target.value))}
-                        className="bg-white/[0.05] border border-white/[0.1] rounded-lg text-xs px-2 py-1 outline-none"
-                      >
-                        {currentChapterVerses.map((_, idx) => (
-                          <option key={idx} value={idx + 1} className="bg-zinc-900">V. {idx + 1}</option>
-                        ))}
-                      </select>
-
-                      {/* Toggle Cuadrícula Rápida de Capítulos y Versículos */}
-                      <button
-                        type="button"
-                        onClick={() => setShowBibleGrid((v) => !v)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition ${
-                          showBibleGrid
-                            ? 'bg-sky-500/20 border-sky-500/45 text-sky-200'
-                            : 'bg-white/[0.04] border-white/[0.08] text-zinc-400 hover:text-white hover:bg-white/[0.08]'
-                        }`}
-                        title="Mostrar u ocultar cuadrícula rápida de capítulos y versículos"
-                      >
-                        <List size={13} /> {showBibleGrid ? 'Ocultar Números' : 'Cap / Vers'}
-                      </button>
-
-                      {/* Toggle Segmentación de versículos largos */}
-                      <button
-                        type="button"
-                        onClick={() => setSegmentLongVerses((v) => !v)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition ${
-                          segmentLongVerses
-                            ? 'bg-teal-500/20 border-teal-500/45 text-teal-200'
-                            : 'bg-white/[0.04] border-white/[0.08] text-zinc-400 hover:text-white hover:bg-white/[0.08]'
-                        }`}
-                        title="Divide versículos bíblicos largos en párrafos cortos ordenados (1/2, 2/2...)"
-                      >
-                        <Scissors size={12} /> {segmentLongVerses ? 'Segmentar Largos ON' : 'Versículo Completo'}
-                      </button>
-
-                      {/* Modo Estudio: Conexiones Biblia <-> Folletos + Bosquejo del Pastor */}
-                      <button
-                        type="button"
-                        onClick={() => setShowEstudioModal(true)}
-                        title="Ver en qué folletos se cita este pasaje bíblico y armar bosquejo de estudio"
-                        className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-500/35 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs font-bold transition"
-                      >
-                        <Sparkles size={13} /> Estudio ↔ Folletos
-                      </button>
-
-                      {/* Control Bilingüe Español arriba / Inglés abajo */}
-                      <button
-                        type="button"
-                        onClick={() => setEstado({ modoBilingue: !modoBilingue })}
-                        title="Proyectar Español arriba e Inglés (KJV) debajo en cada versículo"
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition ${
-                          modoBilingue
-                            ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.18)]'
-                            : 'bg-white/[0.04] border-white/[0.08] text-zinc-400 hover:text-white hover:bg-white/[0.08]'
-                        }`}
-                      >
-                        <Languages size={14} />
-                        {modoBilingue ? 'Bilingüe ES + EN ON' : 'Bilingüe ES + EN'}
-                      </button>
-
-                      {modoBilingue && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setEstado({
-                                bilingualModeType: bilingualModeType === 'palabra' ? 'bloque' : 'palabra',
-                              })
-                            }
-                            title="Alternar entre Bloque (ES arriba / EN abajo) y Palabra × Palabra (ES arriba / EN debajo en MAYÚSCULAS)"
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition ${
-                              bilingualModeType === 'palabra'
-                                ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
-                                : 'bg-white/[0.04] border-white/[0.08] text-zinc-300 hover:bg-white/[0.08]'
-                            }`}
-                          >
-                            {bilingualModeType === 'palabra' ? 'Palabra × Palabra ON' : 'Bloque ES/EN'}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={importarBibliaIngles}
-                            title={englishBibleReady ? 'Biblia en inglés cargada offline (clic para cambiar archivo JSON)' : 'Importar archivo JSON de Biblia en inglés (KJV/NIV/ESV) para uso 100% offline'}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.08] text-[11px] text-zinc-300 transition"
-                          >
-                            <Upload size={12} />
-                            {englishBibleReady ? 'EN Offline ✓' : loadingEnglishChapter ? 'Cargando EN…' : 'Cargar EN JSON'}
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  )}
-                  {activeTab === 'biblias' && showBibleGrid && (
-                    <div className="mt-2 pt-2.5 border-t border-white/[0.07] grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="mt-2 pt-2 border-t border-white/[0.07] grid grid-cols-1 md:grid-cols-2 gap-2.5">
                       <div>
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
-                          Capítulos de {selectedBook}
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">
+                          Capítulos ({selectedBook})
                         </div>
-                        <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto custom-scrollbar pr-1">
+                        <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto custom-scrollbar pr-1">
                           {(bibliaData.find((b) => b.book === selectedBook)?.chapters || []).map((c) => (
                             <button
                               key={`cap-${c.chapter}`}
                               type="button"
                               onClick={() => { setSelectedChapter(Number(c.chapter)); setSelectedVerse(1); }}
-                              className={`min-w-[28px] h-6 px-1.5 rounded text-[11px] font-mono font-semibold transition ${
+                              className={`min-w-[26px] h-6 px-1.5 rounded text-[11px] font-mono font-semibold transition ${
                                 Number(selectedChapter) === Number(c.chapter)
                                   ? 'bg-emerald-500 text-zinc-950 font-bold'
                                   : 'bg-white/[0.05] hover:bg-white/[0.12] text-zinc-300'
@@ -2920,10 +3021,10 @@ function Operador() {
                         </div>
                       </div>
                       <div>
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 mb-1">
                           Versículos (Cap. {selectedChapter}) · Clic proyecta directo
                         </div>
-                        <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto custom-scrollbar pr-1">
+                        <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto custom-scrollbar pr-1">
                           {currentChapterVerses.map((vText, idx) => {
                             const vNum = idx + 1;
                             return (
@@ -2934,7 +3035,7 @@ function Operador() {
                                   setSelectedVerse(vNum);
                                   proyectarVersiculo(selectedBook, selectedChapter, vNum, vText);
                                 }}
-                                className={`min-w-[28px] h-6 px-1.5 rounded text-[11px] font-mono font-semibold transition ${
+                                className={`min-w-[26px] h-6 px-1.5 rounded text-[11px] font-mono font-semibold transition ${
                                   Number(selectedVerse) === vNum
                                     ? 'bg-sky-500 text-zinc-950 font-bold'
                                     : 'bg-white/[0.05] hover:bg-sky-500/30 text-zinc-300'
@@ -3438,12 +3539,12 @@ function Operador() {
           allSongs={fullSongsCatalog}
           activeSongStanzas={selectedSongStanzas}
           activeStanzaIndex={selectedSongStanzas.findIndex((s) => s === texto || (typeof s === 'object' && s?.texto === texto))}
-          modoBilingue={modoBilingue}
-          onProjectVerse={(esText, esRef, enText, enRef) => {
+          lastManualActionAt={lastManualActionAt}
+          onProjectVerse={(esText, esRef) => {
             enviarTexto(esText, esRef, {
-              textoSecundario: enText || '',
-              tituloSecundario: enRef || '',
-              etiquetaSeccion: enText ? 'ES · EN' : 'BIBLIA',
+              textoSecundario: '',
+              tituloSecundario: '',
+              etiquetaSeccion: 'BIBLIA',
             });
           }}
           onOpenBibleVerse={(book, chapter, verse) => {
@@ -3472,7 +3573,7 @@ function Operador() {
             setActiveTab('canciones');
             setCancionSeleccionada(song);
             if (projectFirst) {
-              proyectarEstrofa(song, 0);
+              proyectarEstrofa(song, 0, { manual: false });
               mostrarAviso(`🎵 Proyectando alabanza detectada: ${song.titulo}`);
             } else {
               mostrarAviso(`🎵 Alabanza abierta en cabina: ${song.titulo}`);
@@ -3480,7 +3581,7 @@ function Operador() {
           }}
           onSelectStanza={(idx) => {
             if (cancionSeleccionada && idx >= 0) {
-              proyectarEstrofa(cancionSeleccionada, idx);
+              proyectarEstrofa(cancionSeleccionada, idx, { manual: false });
             }
           }}
           onAddToSetlist={(item) => {

@@ -27,9 +27,65 @@ export function extractYouTubeId(input = '') {
   const s = String(input || '').trim();
   if (!s) return null;
   if (/^[A-Za-z0-9_-]{11}$/.test(s)) return s;
-  const m =
-    s.match(/(?:youtube\.com\/watch\?[^#]*v=|youtu\.be\/|youtube\.com\/shorts\/|youtube\.com\/embed\/|youtube-nocookie\.com\/embed\/|youtube:\/\/)([A-Za-z0-9_-]{11})/i);
+  try {
+    if (/^https?:\/\//i.test(s)) {
+      const u = new URL(s);
+      const host = u.hostname.replace(/^www\.|^m\.|^music\./i, '').toLowerCase();
+      if (host === 'youtu.be') {
+        const seg = u.pathname.replace(/^\/+/, '').split('/')[0];
+        if (/^[A-Za-z0-9_-]{11}$/.test(seg)) return seg;
+      }
+      if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+        const vParam = u.searchParams.get('v');
+        if (vParam && /^[A-Za-z0-9_-]{11}$/.test(vParam)) return vParam;
+        const pathMatch = u.pathname.match(/^\/(?:embed|shorts|live|v)\/([A-Za-z0-9_-]{11})/i);
+        if (pathMatch) return pathMatch[1];
+      }
+    }
+  } catch { /* fallback a regex */ }
+  const m = s.match(
+    /(?:(?:music\.|m\.|www\.)?youtube\.com\/(?:watch\?[^#\s]*v=|shorts\/|live\/|embed\/|v\/)|youtu\.be\/|youtube-nocookie\.com\/embed\/|youtube:\/\/)([A-Za-z0-9_-]{11})/i
+  );
   return m ? m[1] : null;
+}
+
+export function buildYouTubeWatchUrl(videoIdOrUrl) {
+  const id = extractYouTubeId(videoIdOrUrl);
+  return id ? `https://www.youtube.com/watch?v=${id}` : '';
+}
+
+export function buildYouTubeEmbedUrl(videoIdOrUrl, { muted = true, preview = false } = {}) {
+  const id = extractYouTubeId(videoIdOrUrl);
+  if (!id) return '';
+  const muteFlag = preview || muted ? 1 : 0;
+  const params = new URLSearchParams({
+    autoplay: '1',
+    mute: String(muteFlag),
+    controls: '0',
+    rel: '0',
+    modestbranding: '1',
+    playsinline: '1',
+    loop: '1',
+    playlist: id,
+    enablejsapi: '1',
+  });
+  return `https://www.youtube-nocookie.com/embed/${id}?${params.toString()}`;
+}
+
+export function isYouTubeEmbedErrorPayload(rawData) {
+  try {
+    const parsed = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
+    if (!parsed || typeof parsed !== 'object') return false;
+    if (parsed.event === 'onError') {
+      const code = Number(parsed.info);
+      return [2, 5, 100, 101, 150, 153].includes(code);
+    }
+    if (parsed.event === 'infoDelivery' && parsed.info && typeof parsed.info === 'object') {
+      const code = Number(parsed.info.errorCode ?? parsed.info.playerError);
+      if ([2, 5, 100, 101, 150, 153].includes(code)) return true;
+    }
+  } catch { /* ignore */ }
+  return false;
 }
 
 export function buildYouTubeFondo(videoIdOrUrl, { muted = true, darkVeil = false } = {}) {

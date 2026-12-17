@@ -11,12 +11,12 @@ window.VISION_CONFIG = {
 
   // Versión de respaldo si GitHub API alcanza límite de consultas en la red del visitante
   fallbackRelease: {
-    tag: 'v1.0.0',
-    name: 'Vision ICLVD v1.0.0 — Lectura Continua de Folletos, Persistencia Segura y Copiloto IA Offline',
-    date: '2026-12-13',
+    tag: 'v1.0.1',
+    name: 'Vision ICLVD v1.0.1 — Fondos Offline, Extracción en Cascada, Persistencia en Mensajes y Remoto WiFi',
+    date: '2026-12-15',
     sizeMB: '150.0 MB',
     downloadUrl:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/latest/download/Vision-ICLVD-Setup-1.0.0.exe',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/latest/download/Vision-ICLVD-Setup-1.0.1.exe',
     releaseUrl:
       'https://github.com/diazguifforfdy/vision-iclvd/releases/latest',
   },

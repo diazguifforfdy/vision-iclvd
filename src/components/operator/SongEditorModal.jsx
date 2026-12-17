@@ -1,7 +1,7 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
 import {
   X, Wand2, Music, Eye, MousePointerClick, FileText, Eraser, Plus, Sparkles,
-  Link2, MessageCircle, Loader2,
+  Link2, MessageCircle, Loader2, ExternalLink, AudioWaveform, Square, AlertCircle,
 } from 'lucide-react';
 import {
   getDiatonicChordsForKey,
@@ -10,6 +10,76 @@ import {
   hasChords,
   stripChords,
 } from '../../utils/chords';
+import { extractYouTubeId, buildYouTubeWatchUrl } from '../../utils/mediaUtils';
+
+// Decodifica un archivo de audio/video a PCM mono 16 kHz con filtro opcional de enfoque vocal
+async function decodeAudioTo16kPcm(file, { vocalSeparation = true } = {}) {
+  const arrayBuffer = await file.arrayBuffer();
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) throw new Error('Web Audio API no disponible en este equipo.');
+  const decodeCtx = new AudioCtx();
+  let decoded;
+  try {
+    decoded = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
+  } finally {
+    decodeCtx.close().catch(() => {});
+  }
+
+  const targetRate = 16000;
+  const targetLength = Math.max(1, Math.ceil(decoded.duration * targetRate));
+  const offline = new OfflineAudioContext(1, targetLength, targetRate);
+
+  // Si es estéreo y se activa separación vocal, extrae canal central (donde suele ir la voz) atenuando paneo lateral
+  let sourceBuffer = decoded;
+  if (vocalSeparation && decoded.numberOfChannels >= 2) {
+    const len = decoded.length;
+    const monoBuf = offline.createBuffer(1, len, decoded.sampleRate);
+    const out = monoBuf.getChannelData(0);
+    const left = decoded.getChannelData(0);
+    const right = decoded.getChannelData(1);
+    for (let i = 0; i < len; i += 1) {
+      const mid = (left[i] + right[i]) * 0.5;
+      const side = Math.abs(left[i] - right[i]) * 0.5;
+      // Atenúa suavemente cuando el acompañamiento estéreo domina sobre el centro
+      const weight = side > Math.abs(mid) * 1.35 ? 0.55 : 1.0;
+      out[i] = mid * weight;
+    }
+    sourceBuffer = monoBuf;
+  }
+
+  const src = offline.createBufferSource();
+  src.buffer = sourceBuffer;
+
+  if (vocalSeparation) {
+    // Filtro pasa-banda vocal (130 Hz – 4.2 kHz) + presencia suave en 2.2 kHz
+    const hp = offline.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 130;
+    hp.Q.value = 0.7;
+
+    const lp = offline.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 4200;
+    lp.Q.value = 0.7;
+
+    const presence = offline.createBiquadFilter();
+    presence.type = 'peaking';
+    presence.frequency.value = 2200;
+    presence.Q.value = 1.0;
+    presence.gain.value = 3.2;
+
+    src.connect(hp);
+    hp.connect(lp);
+    lp.connect(presence);
+    presence.connect(offline.destination);
+  } else {
+    src.connect(offline.destination);
+  }
+
+  src.start(0);
+  const rendered = await offline.startRendering();
+  return rendered.getChannelData(0);
+}
 
 // Limpia letras pegadas desde WhatsApp: quita encabezados de hora/remitente, asteriscos y emojis sueltos
 export function cleanWhatsAppLyrics(rawText) {
@@ -101,7 +171,32 @@ export default function SongEditorModal({
   const [notation, setNotation] = useState('en'); // 'en' | 'es'
   const [ytInput, setYtInput] = useState('');
   const [ytLoading, setYtLoading] = useState(false);
+  const [ytNotice, setYtNotice] = useState(null); // { type, message, videoId, noLyricsFound }
+  const [vocalSeparation, setVocalSeparation] = useState(true);
+  const [audioTranscribing, setAudioTranscribing] = useState(false);
+  const [audioProgress, setAudioProgress] = useState('');
   const textareaRef = useRef(null);
+  const audioFileRef = useRef(null);
+  const transcribeWorkerRef = useRef(null);
+  const transcribeCancelledRef = useRef(false);
+
+  const stopAudioTranscription = () => {
+    transcribeCancelledRef.current = true;
+    if (transcribeWorkerRef.current) {
+      try { transcribeWorkerRef.current.terminate(); } catch { /* ignore */ }
+      transcribeWorkerRef.current = null;
+    }
+    setAudioTranscribing(false);
+    setAudioProgress('');
+  };
+
+  useEffect(() => () => {
+    transcribeCancelledRef.current = true;
+    if (transcribeWorkerRef.current) {
+      try { transcribeWorkerRef.current.terminate(); } catch { /* ignore */ }
+      transcribeWorkerRef.current = null;
+    }
+  }, []);
 
   const handleImportYouTube = async () => {
     const raw = (ytInput || songTitle || '').trim();
@@ -113,28 +208,166 @@ export default function SongEditorModal({
       onNotify?.('La extracción desde YouTube está disponible en la aplicación de escritorio.');
       return;
     }
+    const normalizedId = extractYouTubeId(raw);
     setYtLoading(true);
+    setYtNotice(null);
     try {
       const res = await window.electronAPI.fetchYoutubeLyrics(raw);
       if (res?.ok && res?.lyrics) {
         if (res.title && !songTitle.trim()) setSongTitle(res.title);
         if (res.author && !songAuthor.trim()) setSongAuthor(res.author);
-        setSongLyrics(res.lyrics);
+        // Preserva texto previo si ya había contenido escrito en el editor
+        setSongLyrics((prev) => {
+          const existing = String(prev || '').trim();
+          return existing ? `${existing}\n\n${res.lyrics}` : res.lyrics;
+        });
         setEditorMode('texto');
-        onNotify?.(
+        const sourceMsg =
           res.source === 'youtube-cc'
-            ? 'Letra extraída de los subtítulos de YouTube. Revísala y guarda.'
-            : 'Letra encontrada por título. Revísala y ajusta estrofas si hace falta.'
-        );
+            ? 'Letra extraída desde subtítulos de YouTube. Revísala y guarda.'
+            : res.source === 'youtube-description'
+              ? 'Letra extraída y limpiada desde la descripción de YouTube. Revísala y ajusta estrofas.'
+              : 'Letra encontrada por título. Revísala y ajusta estrofas si hace falta.';
+        setYtNotice({ type: 'info', message: sourceMsg, videoId: res.videoId || normalizedId });
+        onNotify?.(sourceMsg);
       } else {
+        // Nunca borrar la letra previa cuando falla o no hay letra disponible
         if (res?.title && !songTitle.trim()) setSongTitle(res.title);
         if (res?.author && !songAuthor.trim()) setSongAuthor(res.author);
-        onNotify?.(res?.error || 'No se encontraron subtítulos públicos en ese video.');
+        const msg =
+          res?.error ||
+          'No se encontraron subtítulos ni letra en la descripción. Puedes transcribir un audio local, pegar la letra o usar "Limpiar WhatsApp".';
+        setYtNotice({
+          type: 'warning',
+          message: msg,
+          videoId: res?.videoId || normalizedId || '',
+          noLyricsFound: true,
+        });
+        onNotify?.(msg);
       }
     } catch (err) {
-      onNotify?.('Error conectando con YouTube: ' + (err?.message || err));
+      const msg = 'No se pudo conectar con YouTube (modo offline o sin acceso). Tu texto previo se mantiene intacto.';
+      setYtNotice({
+        type: 'warning',
+        message: msg,
+        videoId: normalizedId || '',
+        noLyricsFound: true,
+      });
+      onNotify?.(msg + (err?.message ? ` (${err.message})` : ''));
     } finally {
       setYtLoading(false);
+    }
+  };
+
+  // Transcripción de audio local en segundo plano (Web Worker) sin congelar la UI ni borrar texto previo
+  const handleAudioFileSelected = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    stopAudioTranscription();
+    transcribeCancelledRef.current = false;
+    setAudioTranscribing(true);
+    setAudioProgress(
+      vocalSeparation
+        ? 'Preparando audio con separación vocal...'
+        : 'Decodificando audio a 16 kHz...'
+    );
+
+    try {
+      const pcm = await decodeAudioTo16kPcm(file, { vocalSeparation });
+      if (transcribeCancelledRef.current) return;
+
+      const sampleRate = 16000;
+      const chunkSamples = sampleRate * 10; // segmentos ligeros de 10 s para no saturar PCs básicas
+      const totalChunks = Math.max(1, Math.ceil(pcm.length / chunkSamples));
+
+      const worker = new Worker(
+        new URL('../../modules/asistente/localWhisperWorker.js', import.meta.url),
+        { type: 'module' }
+      );
+      transcribeWorkerRef.current = worker;
+
+      const transcribeChunk = (chunkPcm, idx) =>
+        new Promise((resolve, reject) => {
+          const reqId = `song-${Date.now()}-${idx}`;
+          const onMsg = (ev) => {
+            const data = ev.data || {};
+            if (data.type === 'progress' && data.progress?.status === 'progress') {
+              const pct = Math.round(data.progress.progress || 0);
+              setAudioProgress(`Cargando modelo local de voz (${pct}%)...`);
+              return;
+            }
+            if (data.id !== reqId) return;
+            worker.removeEventListener('message', onMsg);
+            worker.removeEventListener('error', onErr);
+            if (data.type === 'result') resolve(data.text || '');
+            else reject(new Error(data.error || 'Error transcribiendo audio'));
+          };
+          const onErr = (err) => {
+            worker.removeEventListener('message', onMsg);
+            worker.removeEventListener('error', onErr);
+            reject(new Error(err?.message || 'Error en worker de audio'));
+          };
+          worker.addEventListener('message', onMsg);
+          worker.addEventListener('error', onErr);
+          const copy = new Float32Array(chunkPcm);
+          worker.postMessage(
+            { type: 'transcribe', id: reqId, audio: copy, language: 'es' },
+            [copy.buffer]
+          );
+        });
+
+      const collected = [];
+      for (let i = 0; i < totalChunks; i += 1) {
+        if (transcribeCancelledRef.current) break;
+        setAudioProgress(`Transcribiendo segmento ${i + 1} de ${totalChunks}...`);
+        const slice = pcm.subarray(i * chunkSamples, Math.min(pcm.length, (i + 1) * chunkSamples));
+        const text = await transcribeChunk(slice, i);
+        if (transcribeCancelledRef.current) break;
+        if (text && text.trim()) {
+          collected.push(text.trim());
+        }
+      }
+
+      if (!transcribeCancelledRef.current) {
+        if (collected.length > 0) {
+          const block = collected.join('\n');
+          setSongLyrics((prev) => {
+            const existing = String(prev || '').trim();
+            return existing ? `${existing}\n\n${block}` : block;
+          });
+          setEditorMode('texto');
+          setYtNotice({
+            type: 'info',
+            message: `Audio transcrito (${collected.length} bloques agregados sin borrar texto previo).`,
+          });
+          onNotify?.('Transcripción de audio completada. Revisa y ajusta las estrofas.');
+        } else {
+          onNotify?.('No se detectó voz clara en el archivo de audio.');
+        }
+      }
+    } catch (err) {
+      if (!transcribeCancelledRef.current) {
+        onNotify?.('No se pudo transcribir el audio: ' + (err?.message || err));
+      }
+    } finally {
+      if (transcribeWorkerRef.current) {
+        try { transcribeWorkerRef.current.terminate(); } catch { /* ignore */ }
+        transcribeWorkerRef.current = null;
+      }
+      setAudioTranscribing(false);
+      setAudioProgress('');
+    }
+  };
+
+  const handleOpenExternalYouTube = (videoId) => {
+    const url = buildYouTubeWatchUrl(videoId || ytInput);
+    if (!url) return;
+    if (window.electronAPI?.openExternal) {
+      window.electronAPI.openExternal(url);
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
     }
   };
 
@@ -150,6 +383,10 @@ export default function SongEditorModal({
       return;
     }
     const cleaned = cleanWhatsAppLyrics(source);
+    if (!cleaned) {
+      onNotify?.('No se detectó texto válido para limpiar.');
+      return;
+    }
     setSongLyrics(cleaned);
     setEditorMode('texto');
     onNotify?.('Letra de WhatsApp limpiada y organizada por estrofas.');
@@ -317,41 +554,133 @@ export default function SongEditorModal({
             </select>
           </div>
 
-          {/* Importador rápido desde YouTube o WhatsApp */}
-          <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-sky-500/[0.06] border border-sky-500/20">
-            <div className="relative flex-1 min-w-[220px]">
-              <Link2 size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-sky-400" />
+          {/* Importador rápido desde YouTube, Audio local o WhatsApp */}
+          <div className="space-y-2 p-2.5 rounded-xl bg-sky-500/[0.06] border border-sky-500/20">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[200px]">
+                <Link2 size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-sky-400" />
+                <input
+                  value={ytInput}
+                  onChange={(e) => setYtInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleImportYouTube();
+                    }
+                  }}
+                  placeholder="Link de YouTube o título (cascada: subtítulos → descripción → título)..."
+                  className="w-full h-8 bg-zinc-950 border border-zinc-800 rounded-lg pl-8 pr-3 text-xs text-zinc-100 placeholder-zinc-500 focus:border-sky-500 focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={ytLoading || audioTranscribing}
+                onClick={handleImportYouTube}
+                className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition disabled:opacity-50"
+                title="Extrae título y letra desde YouTube (1. subtítulos CC, 2. descripción limpia, 3. búsqueda por título)"
+              >
+                {ytLoading ? <Loader2 size={13} className="animate-spin" /> : <Link2 size={13} />}
+                {ytLoading ? 'Extrayendo...' : 'Extraer de YouTube'}
+              </button>
               <input
-                value={ytInput}
-                onChange={(e) => setYtInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleImportYouTube();
-                  }
-                }}
-                placeholder="Pega un link de YouTube o título para extraer la letra automáticamente..."
-                className="w-full h-8 bg-zinc-950 border border-zinc-800 rounded-lg pl-8 pr-3 text-xs text-zinc-100 placeholder-zinc-500 focus:border-sky-500 focus:outline-none"
+                ref={audioFileRef}
+                type="file"
+                accept="audio/*,video/*"
+                onChange={handleAudioFileSelected}
+                className="hidden"
               />
+              {audioTranscribing ? (
+                <button
+                  type="button"
+                  onClick={stopAudioTranscription}
+                  className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-red-600/25 hover:bg-red-600/35 border border-red-500/40 text-red-200 text-xs font-bold transition"
+                  title="Cancelar transcripción de audio"
+                >
+                  <Square size={11} /> Cancelar
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={ytLoading}
+                  onClick={() => audioFileRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-violet-600/20 hover:bg-violet-600/30 border border-violet-500/35 text-violet-200 text-xs font-bold transition disabled:opacity-50"
+                  title="Transcribir letra desde un archivo MP3/WAV/M4A/video en segundo plano sin congelar la app"
+                >
+                  <AudioWaveform size={13} /> Transcribir audio
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleCleanWhatsApp}
+                className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/35 text-emerald-200 text-xs font-bold transition"
+                title="Pega o limpia una letra enviada por WhatsApp (quita fechas, remitentes y emojis)"
+              >
+                <MessageCircle size={13} /> Limpiar WhatsApp
+              </button>
             </div>
-            <button
-              type="button"
-              disabled={ytLoading}
-              onClick={handleImportYouTube}
-              className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition disabled:opacity-50"
-              title="Extrae título y letra desde YouTube (subtítulos CC o buscador de letras)"
-            >
-              {ytLoading ? <Loader2 size={13} className="animate-spin" /> : <Link2 size={13} />}
-              {ytLoading ? 'Extrayendo...' : 'Extraer de YouTube'}
-            </button>
-            <button
-              type="button"
-              onClick={handleCleanWhatsApp}
-              className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/35 text-emerald-200 text-xs font-bold transition"
-              title="Pega o limpia una letra enviada por WhatsApp (quita fechas, remitentes y emojis)"
-            >
-              <MessageCircle size={13} /> Limpiar WhatsApp
-            </button>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={vocalSeparation}
+                  onChange={(e) => setVocalSeparation(e.target.checked)}
+                  disabled={audioTranscribing}
+                  className="accent-violet-500 rounded"
+                />
+                <span>Separación / enfoque vocal al transcribir audio</span>
+              </label>
+              {audioTranscribing && (
+                <span className="inline-flex items-center gap-1.5 text-violet-300 font-semibold">
+                  <Loader2 size={12} className="animate-spin" />
+                  {audioProgress || 'Transcribiendo en segundo plano...'}
+                </span>
+              )}
+            </div>
+
+            {ytNotice && (
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs ${
+                  ytNotice.type === 'warning'
+                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                    : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                }`}
+              >
+                <div className="flex items-start gap-2 min-w-0 flex-1">
+                  <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                  <span className="leading-snug">{ytNotice.message}</span>
+                </div>
+                {ytNotice.noLyricsFound && (
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {!audioTranscribing && (
+                      <button
+                        type="button"
+                        onClick={() => audioFileRef.current?.click()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-violet-600/30 hover:bg-violet-600/45 border border-violet-400/40 text-violet-100 text-[11px] font-bold transition"
+                      >
+                        <AudioWaveform size={12} /> Transcribir audio
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleCleanWhatsApp}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/35 text-emerald-100 text-[11px] font-bold transition"
+                    >
+                      <MessageCircle size={12} /> Pegar / WhatsApp
+                    </button>
+                    {ytNotice.videoId && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenExternalYouTube(ytNotice.videoId)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-100 text-[11px] font-semibold transition"
+                      >
+                        <ExternalLink size={11} /> Abrir video
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Barra de modos y herramientas de acordes */}

@@ -1,6 +1,6 @@
 {
   "name": "vision-iclvd",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Vision ICLVD - Software de proyección audiovisual en vivo para cultos y eventos",
   "main": "main.js",
   "scripts": {
@@ -23,7 +23,7 @@
     "buscar": "node scripts/buscar-mensajes.js"
   },
   "keywords": [],
-  "author": "Guifforf Diaz",
+  "author": "Guiffor Diaz",
   "license": "ISC",
   "type": "commonjs",
   "build": {
@@ -40,6 +40,7 @@
       "main.js",
       "preload.js",
       "persistent-data-sync.js",
+      "youtube-lyrics-utils.js",
       "mensajes-worker.js",
       "remote-server.js",
       "remote-ui.html",

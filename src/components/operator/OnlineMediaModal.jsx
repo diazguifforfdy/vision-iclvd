@@ -82,11 +82,20 @@ export default function OnlineMediaModal({
     const q = (qOverride ?? query).trim();
     const activeType = typeOverride ?? mediaType;
     const activeProvider = providerOverride ?? provider;
-    if (!q || !window.electronAPI?.searchOnlineImages) return;
+    const searchFn = window.electronAPI?.searchOnlineMedia || window.electronAPI?.searchOnlineImages;
+    if (!q || !searchFn) {
+      setErrorMsg('Sin buscador online disponible. Usa tus fondos locales, videos MP4 o Ambientes Dinámicos 100% offline.');
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setItems([]);
+      setErrorMsg('Estás sin conexión a Internet. Usa tus fondos locales, MP4 en bucle o Ambientes Dinámicos sin depender de APIs externas.');
+      return;
+    }
     setLoading(true);
     setErrorMsg('');
     try {
-      const res = await window.electronAPI.searchOnlineImages({
+      const res = await searchFn({
         query: q,
         type: activeType === 'video' ? 'video' : 'image',
         provider: activeProvider,
@@ -98,11 +107,11 @@ export default function OnlineMediaModal({
       if (list.length === 0) {
         setErrorMsg(
           res?.error ||
-            'No encontramos resultados con esos términos. Prueba palabras separadas por coma, ej: "biblia, luz" o "cielo, nubes".'
+            'No hubo respuesta de las APIs externas. Puedes seguir trabajando con tus fondos locales, videos MP4 o Ambientes Dinámicos.'
         );
       }
     } catch {
-      setErrorMsg('No se pudo conectar al buscador en línea.');
+      setErrorMsg('No se pudo conectar al buscador externo. Usa tus fondos locales o Ambientes Dinámicos offline.');
     } finally {
       setLoading(false);
     }

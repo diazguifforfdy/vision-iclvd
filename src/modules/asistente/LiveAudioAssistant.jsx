@@ -6,7 +6,6 @@ import {
 } from 'lucide-react';
 import { detectPrayerSpeech } from './sermonDetector';
 import { detectActiveStanzaIndex } from './autoFollowEngine';
-import { getEnglishBookName, getEnglishVerseAsync } from '../biblia/bilingualBible';
 import {
   syncCopilotIndex,
   invalidateCopilotMessagesIndex,
@@ -249,7 +248,7 @@ export default function LiveAudioAssistant({
   allSongs = [],
   activeSongStanzas = [],
   activeStanzaIndex = -1,
-  modoBilingue = false,
+  lastManualActionAt = 0,
   onProjectVerse,
   onOpenBibleVerse,
   onProjectQuote,
@@ -301,7 +300,8 @@ export default function LiveAudioAssistant({
   const [whisperModel, setWhisperModel] = useState(
     savedCfg.whisperModel || WHISPER_PRESETS.groq.model
   );
-  const [language, setLanguage] = useState(savedCfg.language || 'es');
+  // Detección bíblica y de voz restringida únicamente a español (ES) para mayor ligereza y precisión
+  const language = 'es';
   const [audioDevices, setAudioDevices] = useState([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState(savedCfg.selectedDeviceId || '');
 
@@ -495,26 +495,28 @@ export default function LiveAudioAssistant({
       servicePhase !== 'alabanza' && !isPrayerNow
     );
 
-    // 2) Auto Biblia (proyección automática solo si operador eligió auto-biblia o auto-culto)
+    // Protege cambios manuales recientes (operador / Remoto WiFi / Portal del Pastor) durante 12 s
+    const recentlyControlledManually =
+      Number(lastManualActionAt || 0) > 0 && Date.now() - Number(lastManualActionAt) < 12000;
+
+    // 2) Auto Biblia (proyección automática solo en Español, respetando cambios manuales recientes)
     const autoCandidate =
       explicitRefs[explicitRefs.length - 1] ||
       (liveReadingRefs[0] && liveReadingRefs[0].confidence === 'lectura' && liveReadingRefs[0].score >= 0.72
         ? liveReadingRefs[0]
         : null);
 
-    if ((autoMode === 'auto-biblia' || autoMode === 'auto-culto') && autoCandidate && onProjectVerse && !isPrayerNow) {
+    if (
+      (autoMode === 'auto-biblia' || autoMode === 'auto-culto') &&
+      autoCandidate &&
+      onProjectVerse &&
+      !isPrayerNow &&
+      !recentlyControlledManually
+    ) {
       if (autoCandidate.ref && autoCandidate.ref !== lastAutoVerseRef.current) {
         lastAutoVerseRef.current = autoCandidate.ref;
-        let enText = '';
-        let enRef = '';
-        if (modoBilingue) {
-          try {
-            enText = await getEnglishVerseAsync(autoCandidate.book, autoCandidate.chapter, autoCandidate.verse);
-            enRef = `${getEnglishBookName(autoCandidate.book)} ${autoCandidate.chapter}:${autoCandidate.verse}`;
-          } catch { /* ignore */ }
-        }
-        onProjectVerse(autoCandidate.text, autoCandidate.ref, enText, enRef);
-        onNotify?.(`⚡ Auto Biblia proyectó: ${autoCandidate.ref}`);
+        onProjectVerse(autoCandidate.text, autoCandidate.ref, '', '');
+        onNotify?.(`⚡ Auto Biblia (ES) proyectó: ${autoCandidate.ref}`);
       }
     }
 
@@ -525,7 +527,12 @@ export default function LiveAudioAssistant({
       if (detectedSongs[0]?.song) {
         const sKey = String(detectedSongs[0].song.id || detectedSongs[0].song.titulo || '');
         setFocusedSongId(sKey);
-        if (autoJumpOnDetect && detectedSongs[0].confidence >= 70 && sKey !== lastAutoJumpKeyRef.current) {
+        if (
+          autoJumpOnDetect &&
+          !recentlyControlledManually &&
+          detectedSongs[0].confidence >= 70 &&
+          sKey !== lastAutoJumpKeyRef.current
+        ) {
           lastAutoJumpKeyRef.current = sKey;
           onSelectSong?.(detectedSongs[0].song, false);
         }
@@ -534,11 +541,12 @@ export default function LiveAudioAssistant({
       setSongSuggestions([]);
     }
 
-    // 3b) Auto-Follow de estrofas en la canción activa (solo en modo 'auto-culto')
+    // 3b) Auto-Follow de estrofas en la canción activa (solo en modo 'auto-culto', respetando cambios manuales)
     if (
       autoMode === 'auto-culto' &&
       servicePhase !== 'predicacion' &&
       !isPrayerNow &&
+      !recentlyControlledManually &&
       Array.isArray(activeSongStanzas) &&
       activeSongStanzas.length > 1 &&
       onSelectStanza
@@ -603,6 +611,7 @@ export default function LiveAudioAssistant({
       const jumpKey = `bib:${finalVerses[0].ref}`;
       if (
         autoJumpOnDetect &&
+        !recentlyControlledManually &&
         (finalVerses[0].confidence === 'exacta' || finalVerses[0].confidence === 'lectura') &&
         jumpKey !== lastAutoJumpKeyRef.current
       ) {
@@ -660,6 +669,7 @@ export default function LiveAudioAssistant({
     onSelectSong,
     onSelectStanza,
     onNotify,
+    lastManualActionAt,
   ]);
 
   // Disparo inmediato (0 ms) para bloques transcritos finales; debounce ligero (45 ms) solo durante interimText
@@ -1250,15 +1260,9 @@ export default function LiveAudioAssistant({
     setManualInput('');
   };
 
-  const handleProjectSuggestedVerse = async (v) => {
+  const handleProjectSuggestedVerse = (v) => {
     setFocusedVerseRef(v.ref);
-    let enText = '';
-    let enRef = '';
-    if (modoBilingue) {
-      enText = await getEnglishVerseAsync(v.book, v.chapter, v.verse);
-      enRef = `${getEnglishBookName(v.book)} ${v.chapter}:${v.verse}`;
-    }
-    onProjectVerse?.(v.text, v.ref, enText, enRef);
+    onProjectVerse?.(v.text, v.ref, '', '');
   };
 
   // Permite seguir avanzando o retrocediendo en el versículo sugerido sin perder el hilo
@@ -1547,18 +1551,12 @@ export default function LiveAudioAssistant({
               </label>
             )}
 
-            <label className="flex items-center gap-2 text-zinc-400">
-              <span>Idioma:</span>
-              <select
-                value={language}
-                onChange={(e) => setLanguage(e.target.value)}
-                disabled={listening}
-                className="bg-zinc-900 border border-white/10 rounded-lg px-2 py-1 text-zinc-200"
-              >
-                <option value="es">Español</option>
-                <option value="en">English</option>
-              </select>
-            </label>
+            <div className="flex items-center gap-2 text-zinc-400">
+              <span>Idioma detección:</span>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 font-semibold">
+                Solo Español (ES)
+              </span>
+            </div>
           </div>
 
           <div className="text-[11px] text-sky-200/85 bg-sky-500/10 border border-sky-500/25 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
@@ -1823,7 +1821,7 @@ export default function LiveAudioAssistant({
         <div className="flex flex-col min-h-0 bg-white/[0.02] border border-white/[0.07] rounded-2xl p-4">
           <div className="flex items-center justify-between mb-3 shrink-0">
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-300">
-              <BookOpen size={14} /> Biblia {modoBilingue ? '(ES + EN)' : ''}
+              <BookOpen size={14} /> Biblia (Solo ES)
             </div>
             <span className="text-[10px] font-mono text-zinc-500">{bibleSuggestions.length}</span>
           </div>

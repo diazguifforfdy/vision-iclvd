@@ -235,22 +235,38 @@ export default function UpdateModal({
             Recordarme más tarde
           </button>
 
-          {updateReady ? (
-            <button
-              onClick={onInstall}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-lg shadow-emerald-600/25"
-            >
-              <RotateCcw size={15} /> Reiniciar e instalar v{newVersion}
-            </button>
-          ) : (
-            <button
-              onClick={onDownload}
-              disabled={isDownloading}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-lg shadow-emerald-600/25 disabled:opacity-50"
-            >
-              <Download size={15} /> {isDownloading ? `Descargando (${percent}%)…` : `Descargar actualización v${newVersion}`}
-            </button>
-          )}
+          <div className="flex items-center gap-2 flex-wrap">
+            {updateInfo?.downloadUrl && !updateReady && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = updateInfo.pageUrl || updateInfo.downloadUrl;
+                  if (window.electronAPI?.openExternal) window.electronAPI.openExternal(target);
+                  else window.open(target, '_blank', 'noopener,noreferrer');
+                }}
+                className="px-3.5 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-white/10 text-zinc-200 text-xs font-semibold transition"
+              >
+                Sitio de descarga ↗
+              </button>
+            )}
+
+            {updateReady ? (
+              <button
+                onClick={onInstall}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-lg shadow-emerald-600/25"
+              >
+                <RotateCcw size={15} /> Reiniciar e instalar v{newVersion}
+              </button>
+            ) : (
+              <button
+                onClick={onDownload}
+                disabled={isDownloading}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-lg shadow-emerald-600/25 disabled:opacity-50"
+              >
+                <Download size={15} /> {isDownloading ? `Descargando (${percent}%)…` : `Descargar actualización v${newVersion}`}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

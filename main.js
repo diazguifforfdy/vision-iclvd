@@ -5,6 +5,7 @@ const { autoUpdater } = require('electron-updater');
 const AdmZip = require('adm-zip');
 const { RemoteServer } = require('./remote-server');
 const { syncBundledImagesNonDestructive, ensureUserSongsFile } = require('./persistent-data-sync');
+const { extractYouTubeVideoId, extractLyricsFromDescription } = require('./youtube-lyrics-utils');
 
 // Extensiones multimedia permitidas (imágenes y videos en bucle para fondos de proyección)
 const ALLOWED_IMAGE_EXTS = new Set([
@@ -83,8 +84,10 @@ function registerImageProtocol() {
       const rangeHeader = request.headers.get('range');
       if (rangeHeader && mime.startsWith('video/')) {
         const match = rangeHeader.match(/bytes=(\d*)-(\d*)/);
-        const start = match && match[1] ? parseInt(match[1], 10) : 0;
-        const end = match && match[2] ? Math.min(parseInt(match[2], 10), stat.size - 1) : stat.size - 1;
+        const rawStart = match && match[1] ? parseInt(match[1], 10) : 0;
+        const start = Math.max(0, Math.min(rawStart, Math.max(0, stat.size - 1)));
+        const rawEnd = match && match[2] ? parseInt(match[2], 10) : stat.size - 1;
+        const end = Math.max(start, Math.min(rawEnd, Math.max(0, stat.size - 1)));
         const chunkSize = Math.max(0, end - start + 1);
         const fh = await fs.promises.open(full, 'r');
         try {
@@ -97,6 +100,7 @@ function registerImageProtocol() {
               'Content-Range': `bytes ${start}-${end}/${stat.size}`,
               'Accept-Ranges': 'bytes',
               'Content-Length': String(chunkSize),
+              'Cache-Control': 'public, max-age=3600',
             },
           });
         } finally {
@@ -110,6 +114,7 @@ function registerImageProtocol() {
           'Content-Type': mime,
           'Accept-Ranges': 'bytes',
           'Content-Length': String(data.length),
+          'Cache-Control': 'public, max-age=3600',
         },
       });
     } catch (err) {
@@ -1619,6 +1624,12 @@ ipcMain.on('remote:sync-state', (_event, payload) => {
   }
 });
 
+ipcMain.on('remote:sync-songs', (_event, list) => {
+  if (Array.isArray(list)) {
+    remoteServer.updateSongsCatalog(list);
+  }
+});
+
 ipcMain.handle('remote:chat-send', (_event, payload) => {
   const msg = remoteServer.addChatMessage(payload || {});
   return msg ? { ok: true, message: msg } : { ok: false, error: 'Mensaje vacío.' };
@@ -1652,15 +1663,7 @@ ipcMain.handle('remote:prayers-clear', () => {
   return { ok: true };
 });
 
-// --- Importador Inteligente de Letras desde YouTube (Subtítulos CC + respaldo LRCLIB) ---
-function extractYouTubeVideoId(rawUrl) {
-  const s = String(rawUrl || '').trim();
-  const m =
-    s.match(/(?:youtube\.com\/watch\?[^#]*v=|youtu\.be\/|youtube\.com\/shorts\/|youtube\.com\/embed\/)([A-Za-z0-9_-]{11})/) ||
-    (/^[A-Za-z0-9_-]{11}$/.test(s) ? [s, s] : null);
-  return m ? m[1] : null;
-}
-
+// --- Importador Inteligente en Cascada desde YouTube (1: Subtítulos CC -> 2: Descripción limpia -> 3: Aviso para transcripción/WhatsApp) ---
 function decodeHtmlEntities(str) {
   return String(str || '')
     .replace(/&amp;/g, '&')
@@ -1693,32 +1696,68 @@ function formatLinesIntoStanzas(lines) {
   return out.join('\n\n');
 }
 
+function parseJsonStringField(html, key) {
+  const marker = `"${key}":"`;
+  const start = html.indexOf(marker);
+  if (start === -1) return '';
+  let i = start + marker.length;
+  let out = '';
+  let escaped = false;
+  while (i < html.length) {
+    const ch = html[i];
+    if (escaped) {
+      out += '\\' + ch;
+      escaped = false;
+    } else if (ch === '\\') {
+      escaped = true;
+    } else if (ch === '"') {
+      break;
+    } else {
+      out += ch;
+    }
+    i += 1;
+  }
+  try {
+    return JSON.parse(`"${out}"`);
+  } catch {
+    return out.replace(/\\n/g, '\n');
+  }
+}
+
 ipcMain.handle('songs/fetch-youtube-lyrics', async (_event, rawInput) => {
   const input = String(rawInput || '').trim();
-  if (!input) return { error: 'Pega un enlace de YouTube o escribe el nombre de la alabanza.' };
+  if (!input) return { ok: false, error: 'Pega un enlace de YouTube o escribe el nombre de la alabanza.' };
 
   const videoId = extractYouTubeVideoId(input);
   let detectedTitle = input;
   let detectedAuthor = '';
 
   try {
-    // 1) Si es un enlace de YouTube, intenta obtener título + subtítulos CC directamente
     if (videoId) {
-      const watchRes = await fetch(`https://www.youtube.com/watch?v=${videoId}&hl=es`, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36',
-          'Accept-Language': 'es-ES,es;q=0.9',
-        },
-      });
-      if (watchRes.ok) {
-        const html = await watchRes.text();
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 9000);
+      let html = '';
+      try {
+        const watchRes = await fetch(`https://www.youtube.com/watch?v=${videoId}&hl=es`, {
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36',
+            'Accept-Language': 'es-ES,es;q=0.9',
+          },
+        });
+        if (watchRes.ok) html = await watchRes.text();
+      } finally {
+        clearTimeout(timeoutId);
+      }
+
+      if (html) {
         const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
         if (titleMatch) detectedTitle = cleanYouTubeTitle(titleMatch[1]);
 
         const authorMatch = html.match(/"ownerChannelName":"([^"]+)"/);
         if (authorMatch) detectedAuthor = decodeHtmlEntities(authorMatch[1]);
 
-        // Extrae pistas de subtítulos (captionTracks) del JSON embebido
+        // PASO 1: Subtítulos / transcripción pública (captionTracks)
         const tracksMatch = html.match(/"captionTracks":(\[[\s\S]*?\])/);
         if (tracksMatch) {
           try {
@@ -1743,6 +1782,7 @@ ipcMain.handle('songs/fetch-youtube-lyrics', async (_event, rawInput) => {
                   return {
                     ok: true,
                     source: 'youtube-cc',
+                    videoId,
                     title: detectedTitle,
                     author: detectedAuthor,
                     lyrics: lyricsFromCaptions,
@@ -1750,43 +1790,74 @@ ipcMain.handle('songs/fetch-youtube-lyrics', async (_event, rawInput) => {
                 }
               }
             }
-          } catch { /* fallback a búsqueda por título */ }
+          } catch { /* continúa a Paso 2 */ }
+        }
+
+        // PASO 2: Letra desde la descripción del video limpiando enlaces y ruido externo
+        const rawDesc = parseJsonStringField(html, 'shortDescription');
+        const descLyrics = extractLyricsFromDescription(rawDesc);
+        if (descLyrics) {
+          return {
+            ok: true,
+            source: 'youtube-description',
+            videoId,
+            title: detectedTitle,
+            author: detectedAuthor,
+            lyrics: descLyrics,
+          };
         }
       }
     }
 
-    // 2) Respaldo limpio por título en LRCLIB (API pública gratuita de letras sin API key)
+    // Respaldo opcional ligero por título si el usuario escribió un título sin URL o el video no tenía texto
     const searchQuery = cleanYouTubeTitle(detectedTitle);
-    const lrcResp = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(searchQuery)}`, {
-      headers: { 'User-Agent': 'Vision-ICLVD/1.5 (https://github.com/diazguifforfdy/vision-iclvd)' },
-    });
-    if (lrcResp.ok) {
-      const list = await lrcResp.json();
-      const best = Array.isArray(list) ? list.find((item) => item && (item.plainLyrics || item.syncedLyrics)) : null;
-      if (best) {
-        const rawLyrics = best.plainLyrics || String(best.syncedLyrics || '').replace(/\[\d+:\d+(?:\.\d+)?\]\s*/g, '');
-        return {
-          ok: true,
-          source: 'lrclib',
-          title: best.trackName || searchQuery,
-          author: best.artistName || detectedAuthor,
-          lyrics: rawLyrics.trim(),
-        };
-      }
+    if (searchQuery && searchQuery.length >= 3) {
+      try {
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), 5000);
+        try {
+          const lrcResp = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(searchQuery)}`, {
+            signal: ctrl.signal,
+            headers: { 'User-Agent': 'Vision-ICLVD/1.0 (https://github.com/diazguifforfdy/vision-iclvd)' },
+          });
+          if (lrcResp.ok) {
+            const list = await lrcResp.json();
+            const best = Array.isArray(list) ? list.find((item) => item && (item.plainLyrics || item.syncedLyrics)) : null;
+            if (best) {
+              const rawLyrics = best.plainLyrics || String(best.syncedLyrics || '').replace(/\[\d+:\d+(?:\.\d+)?\]\s*/g, '');
+              return {
+                ok: true,
+                source: 'lrclib',
+                videoId: videoId || null,
+                title: best.trackName || searchQuery,
+                author: best.artistName || detectedAuthor,
+                lyrics: rawLyrics.trim(),
+              };
+            }
+          }
+        } finally {
+          clearTimeout(tid);
+        }
+      } catch { /* continúa a Paso 3 */ }
     }
 
+    // PASO 3: Sin letra disponible — devuelve aviso claro para transcribir audio o pegar/limpiar WhatsApp sin borrar nada
     return {
       ok: false,
+      noLyricsFound: true,
+      videoId: videoId || null,
       title: searchQuery,
       author: detectedAuthor,
-      error: 'El video no tenía subtítulos ni letra pública indexada. Puedes copiar la letra de WhatsApp y pegarla con «Limpiar WhatsApp».',
+      error: 'No hay subtítulos ni letra en la descripción de este video. Puedes transcribir el audio sin bloquear la pantalla o pegar/limpiar desde WhatsApp.',
     };
   } catch (err) {
     return {
       ok: false,
-      title: detectedTitle,
+      noLyricsFound: true,
+      videoId: videoId || null,
+      title: cleanYouTubeTitle(detectedTitle),
       author: detectedAuthor,
-      error: 'Sin conexión o YouTube no respondió a tiempo. Intenta nuevamente o pega la letra desde WhatsApp.',
+      error: 'Sin conexión o YouTube no respondió a tiempo. Puedes transcribir un audio local o pegar la letra desde WhatsApp.',
     };
   }
 });
@@ -1985,11 +2056,13 @@ ipcMain.handle('projector:set-always-on-top', async (_event, flag) => {
   }
 });
 
-// --- Auto-updater (electron-updater) conectado a GitHub Releases ---
+// --- Auto-updater (electron-updater + respaldo https://vision-iclvd.vercel.app/version.json) ---
 // Verifica automáticamente al iniciar, periódicamente cada 15 min y al reconectar WiFi.
 // Descarga controlada por el operador (autoDownload=false) para no interrumpir el servicio en vivo.
 const GITHUB_OWNER = 'diazguifforfdy';
 const GITHUB_REPO = 'vision-iclvd';
+const WEBSITE_BASE_URL = 'https://vision-iclvd.vercel.app';
+const WEBSITE_VERSION_URL = `${WEBSITE_BASE_URL}/version.json`;
 let updaterChecking = false;
 let lastAvailableUpdate = null;
 let lastDesktopNotifiedVersion = null;
@@ -2009,6 +2082,49 @@ function compareSemver(a, b) {
     if ((pa[i] || 0) < (pb[i] || 0)) return -1;
   }
   return 0;
+}
+
+function pickPlatformDownloadUrl(downloads, fallbackUrl) {
+  const map = downloads && typeof downloads === 'object' ? downloads : {};
+  if (process.platform === 'win32' && map.win) return String(map.win);
+  if (process.platform === 'darwin' && map.mac) return String(map.mac);
+  if (process.platform === 'linux' && map.linux) return String(map.linux);
+  return String(fallbackUrl || map.page || `${WEBSITE_BASE_URL}/`);
+}
+
+async function fetchWebsiteVersionManifest() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const url = `${WEBSITE_VERSION_URL}?t=${Date.now()}`;
+    const resp = await fetch(url, {
+      headers: {
+        Accept: 'application/json',
+        'Cache-Control': 'no-cache',
+        Pragma: 'no-cache',
+        'User-Agent': 'Vision-ICLVD-Updater',
+      },
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    const version = String(data?.version || data?.tag || '').replace(/^v/i, '').trim();
+    if (!version) return null;
+    return {
+      version,
+      releaseName: String(data.releaseName || `Vision ICLVD v${version}`),
+      releaseDate: data.releaseDate || null,
+      releaseNotesText: String(data.releaseNotes || '').trim(),
+      downloadUrl: pickPlatformDownloadUrl(data.downloads, data.downloadUrl),
+      pageUrl: String(data.downloads?.page || data.downloadUrl || `${WEBSITE_BASE_URL}/`),
+      source: 'vercel',
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function fetchGitHubReleaseNotes(version) {
@@ -2033,6 +2149,35 @@ async function fetchGitHubReleaseNotes(version) {
   }
 }
 
+function notifyUpdateAvailable(enriched) {
+  if (!enriched || !enriched.version) return;
+  lastAvailableUpdate = enriched;
+  sendUpdater('updater:available', enriched);
+
+  // Notificación nativa del sistema operativo (una sola vez por versión nueva detectada)
+  if (lastDesktopNotifiedVersion !== enriched.version && Notification.isSupported()) {
+    lastDesktopNotifiedVersion = enriched.version;
+    try {
+      const notif = new Notification({
+        title: `Vision ICLVD v${enriched.version} disponible`,
+        body: 'Hay nuevas mejoras listas para instalar. Haz clic para ver qué hay de nuevo y descargar.',
+        icon: path.join(__dirname, 'build', 'icon.png'),
+      });
+      notif.on('click', () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+          sendUpdater('updater:available', enriched);
+        }
+      });
+      notif.show();
+    } catch (err) {
+      console.warn('[updater] no se pudo mostrar notificación nativa:', err?.message || err);
+    }
+  }
+}
+
 if (app.isPackaged) {
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
@@ -2054,39 +2199,16 @@ autoUpdater.on('update-available', async (info) => {
     }
   }
 
-  const enriched = {
+  notifyUpdateAvailable({
     version,
     currentVersion: app.getVersion(),
     releaseName: info?.releaseName || `Vision ICLVD v${version}`,
     releaseDate: info?.releaseDate || null,
     releaseNotes: info?.releaseNotes || '',
     releaseNotesText,
-  };
-  lastAvailableUpdate = enriched;
-  sendUpdater('updater:available', enriched);
-
-  // Notificación nativa de Windows (una sola vez por versión nueva detectada)
-  if (version && lastDesktopNotifiedVersion !== version && Notification.isSupported()) {
-    lastDesktopNotifiedVersion = version;
-    try {
-      const notif = new Notification({
-        title: `Vision ICLVD v${version} disponible`,
-        body: 'Hay nuevas mejoras listas para instalar. Haz clic para ver qué hay de nuevo y actualizar en 1 clic.',
-        icon: path.join(__dirname, 'build', 'icon.png'),
-      });
-      notif.on('click', () => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          if (mainWindow.isMinimized()) mainWindow.restore();
-          mainWindow.show();
-          mainWindow.focus();
-          sendUpdater('updater:available', enriched);
-        }
-      });
-      notif.show();
-    } catch (err) {
-      console.warn('[updater] no se pudo mostrar notificación nativa:', err?.message || err);
-    }
-  }
+    downloadUrl: `${WEBSITE_BASE_URL}/`,
+    source: 'github',
+  });
 });
 
 autoUpdater.on('download-progress', (p) => sendUpdater('updater:progress', p));
@@ -2103,11 +2225,43 @@ autoUpdater.on('error', (err) => {
   console.error('[updater]', err && err.message ? err.message : err);
 });
 
+async function checkWebsiteUpdateFallback() {
+  const currentVer = app.getVersion();
+  const manifest = await fetchWebsiteVersionManifest();
+  if (!manifest || compareSemver(manifest.version, currentVer) <= 0) {
+    return null;
+  }
+  const enriched = {
+    version: manifest.version,
+    currentVersion: currentVer,
+    releaseName: manifest.releaseName,
+    releaseDate: manifest.releaseDate,
+    releaseNotes: manifest.releaseNotesText,
+    releaseNotesText: manifest.releaseNotesText,
+    downloadUrl: manifest.downloadUrl,
+    pageUrl: manifest.pageUrl,
+    source: 'vercel',
+  };
+  notifyUpdateAvailable(enriched);
+  return enriched;
+}
+
 async function checkUpdatesSilently() {
   if (!app.isPackaged || updaterChecking) return false;
   updaterChecking = true;
   try {
-    await autoUpdater.checkForUpdates();
+    let foundViaUpdater = false;
+    try {
+      const result = await autoUpdater.checkForUpdates();
+      const remoteVer = result?.updateInfo?.version || null;
+      if (remoteVer && compareSemver(remoteVer, app.getVersion()) > 0) {
+        foundViaUpdater = true;
+      }
+    } catch { /* fallback a manifest web */ }
+
+    if (!foundViaUpdater) {
+      await checkWebsiteUpdateFallback();
+    }
     return true;
   } catch {
     return false;
@@ -2117,15 +2271,52 @@ async function checkUpdatesSilently() {
 }
 
 ipcMain.handle('updater:check', async () => {
+  const currentVer = app.getVersion();
   if (!app.isPackaged) {
-    return { ok: true, available: false, upToDate: true, currentVersion: app.getVersion(), devMode: true };
+    const manifest = await fetchWebsiteVersionManifest();
+    const available = Boolean(manifest && compareSemver(manifest.version, currentVer) > 0);
+    return {
+      ok: true,
+      available,
+      upToDate: !available,
+      version: manifest?.version || currentVer,
+      currentVersion: currentVer,
+      downloadUrl: manifest?.downloadUrl || `${WEBSITE_BASE_URL}/`,
+      devMode: true,
+    };
   }
   try {
-    const result = await autoUpdater.checkForUpdates();
-    const remoteVer = result?.updateInfo?.version || null;
-    const currentVer = app.getVersion();
-    const available = Boolean(remoteVer && compareSemver(remoteVer, currentVer) > 0);
-    return { ok: true, available, upToDate: !available, version: remoteVer, currentVersion: currentVer };
+    let remoteVer = null;
+    let available = false;
+    try {
+      const result = await autoUpdater.checkForUpdates();
+      remoteVer = result?.updateInfo?.version || null;
+      available = Boolean(remoteVer && compareSemver(remoteVer, currentVer) > 0);
+    } catch { /* fallback a Vercel */ }
+
+    if (!available) {
+      const webUpdate = await checkWebsiteUpdateFallback();
+      if (webUpdate) {
+        return {
+          ok: true,
+          available: true,
+          upToDate: false,
+          version: webUpdate.version,
+          currentVersion: currentVer,
+          downloadUrl: webUpdate.downloadUrl,
+          source: 'vercel',
+        };
+      }
+    }
+
+    return {
+      ok: true,
+      available,
+      upToDate: !available,
+      version: remoteVer || currentVer,
+      currentVersion: currentVer,
+      downloadUrl: lastAvailableUpdate?.downloadUrl || `${WEBSITE_BASE_URL}/`,
+    };
   } catch {
     return { error: 'No se pudo consultar actualizaciones (revisa tu conexión a Internet)' };
   }
@@ -2137,11 +2328,25 @@ ipcMain.handle('updater:check-silent', async () => {
 });
 
 ipcMain.handle('updater:download', async () => {
+  if (lastAvailableUpdate?.source === 'vercel' && lastAvailableUpdate?.downloadUrl) {
+    try {
+      await shell.openExternal(lastAvailableUpdate.downloadUrl);
+      return { ok: true, openedExternal: true, url: lastAvailableUpdate.downloadUrl };
+    } catch (err) {
+      return { error: err.message || String(err) };
+    }
+  }
   try {
     await autoUpdater.downloadUpdate();
     return { ok: true };
   } catch (err) {
-    return { error: err.message || String(err) };
+    const fallbackUrl = lastAvailableUpdate?.downloadUrl || `${WEBSITE_BASE_URL}/`;
+    try {
+      await shell.openExternal(fallbackUrl);
+      return { ok: true, openedExternal: true, url: fallbackUrl };
+    } catch {
+      return { error: err.message || String(err) };
+    }
   }
 });
 

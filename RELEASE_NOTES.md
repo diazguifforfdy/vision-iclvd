@@ -1,11 +1,14 @@
-## Vision ICLVD v1.0.0 — Lectura Continua de Folletos, Persistencia Segura en Actualizaciones y Copiloto IA Offline
+## Vision ICLVD v1.0.1 — Fondos Offline, Extracción en Cascada, Persistencia en Mensajes y Mejoras en Remoto WiFi
 
 ### Novedades destacadas
-- **Modo Alternativo de Lectura Continua (Mensajes / Folletos):**
-  - Desplazamiento vertical continuo y suave (GPU `translate3d`, ligero para PCs básicos) pensado para lecturas prolongadas sin afectar la proyección normal por diapositivas.
-  - Barra flotante de control con **Play/Pausa (`Espacio`)**, ajuste de **velocidad (`0.3×`–`3.1×`)**, intervención manual (**Subir/Bajar**, **Ir aquí**, **Ir a párr.** y rueda del mouse) y salida inmediata a **Modo Normal (`Esc`)**.
-- **Persistencia Segura y Fusión No Destructiva al Actualizar:**
-  - Los datos propios de cada PC (alabanzas creadas, correcciones en himnarios nativos e imágenes locales) se guardan en la ruta persistente externa (`userData`), fuera de la carpeta de instalación.
-  - Al actualizar, prevalecen los cambios locales y se suman únicamente las novedades base sin sobrescribir ni generar respaldos acumulativos por versión.
-- **Copiloto IA Offline + Índice Local Normalizado:**
-  - Captura PCM `16 kHz` de baja latencia, perfiles DSP en caliente (**Voz sin ruido** vs. **Alabanza / Mixto**), adaptación automática según equipo e índice local auto-actualizable en segundo plano.
+- **Fondos Offline y Salida Rápida en YouTube:**
+  - Prioridad para archivos locales, bucle continuo sin audio en videos MP4/WebM/MOV locales y Ambientes Dinámicos 100% offline.
+  - Normalización de enlaces/IDs de YouTube y salida rápida (abrir en navegador externo o cambiar a ambiente local) ante Error 153 sin bloquear la vista previa.
+- **Extracción en Cascada en Nueva Alabanza:**
+  - Extracción automática por etapas: subtítulos/transcripción CC → letra limpiada desde la descripción → búsqueda por título.
+  - Transcripción de audio local en segundo plano (Web Worker con separación vocal opcional) y limpieza de WhatsApp sin congelar la interfaz ni borrar texto previo.
+- **Mensajes, Biblia y Copiloto IA (Solo ES):**
+  - Persistencia de sesión en Mensajes (folleto, filtros, párrafo En Vivo y posición de scroll) con acceso rápido al párrafo activo.
+  - Detección bíblica automática del Copiloto IA restringida a Español (Solo ES) con protección de `12 s` frente a cambios manuales e interfaz de Biblia más limpia y discreta.
+- **Remoto WiFi y Portal del Pastor (`/pastor`):**
+  - Búsqueda rápida de alabanzas y Biblia en red local, indicadores claros de **En Vivo / Siguiente**, limpieza de numeración suelta en estrofas, confirmación visual en envíos, limpieza en notas y nuevos atajos en el Chat Interno.

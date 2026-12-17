@@ -1,22 +1,22 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.0.0',
-  titulo: 'Vision ICLVD v1.0.0',
-  subtitulo: 'Lectura Continua de Folletos, Persistencia Segura en Actualizaciones y Copiloto IA Offline de Baja Latencia',
+  version: '1.0.1',
+  titulo: 'Vision ICLVD v1.0.1',
+  subtitulo: 'Fondos Offline y Bucle MP4, Extracción en Cascada de Alabanzas, Persistencia en Mensajes y Mejoras en Remoto WiFi',
   puedesHacer: [
-    'Activar el modo alternativo Lectura Continua en cualquier mensaje o folleto para proyectar un desplazamiento vertical suave con Play/Pausa (Espacio), velocidad ajustable e intervención manual (Subir/Bajar, Ir aquí o rueda del mouse).',
-    'Actualizar el software con tranquilidad: las alabanzas nuevas, correcciones en himnarios nativos e imágenes locales de cada PC se conservan intactas en la ruta persistente externa y se fusionan con las novedades base.',
-    'Usar el Copiloto IA 100% offline con índice local auto-actualizable, perfiles DSP en caliente (Voz sin ruido vs. Alabanza/Mixto) y adaptación automática según el equipo.',
-    'Proyectar con escala adaptativa de cabina, estrofas de 2 versos, versículos segmentados y Biblia Bilingüe Palabra × Palabra.',
+    'Priorizar fondos locales, videos MP4 en bucle continuo sin audio y Ambientes Dinámicos 100% offline, con salida rápida ante Error 153 de YouTube sin bloquear la vista previa.',
+    'Extraer letras en Nueva Alabanza mediante cascada automática (subtítulos CC → descripción limpia → búsqueda por título) o transcribir audio local en segundo plano con separación vocal opcional sin borrar texto previo.',
+    'Cambiar de pestaña y regresar a Mensajes conservando intactos el folleto abierto, filtros, párrafo En Vivo y posición exacta de scroll, con botón rápido para ir al párrafo activo.',
+    'Buscar alabanzas y citas bíblicas directamente desde el Control Remoto WiFi, ver claramente qué está En Vivo y qué Siguiente tanto en Remoto como en el Portal del Pastor (/pastor), y usar nuevos atajos de Chat Interno.',
   ],
   correcciones: [
-    'Las correcciones y altas de alabanzas realizadas dentro de himnarios nativos ahora se persisten y prevalecen sobre el catálogo base al actualizar.',
-    'La sincronización de imágenes base suma únicamente novedades sin sobrescribir archivos locales ni re-agregar imágenes eliminadas, sin crear respaldos acumulativos.',
+    'Detección bíblica automática del Copiloto IA optimizada exclusivamente para Español (Solo ES) con protección de 12 s para no pisar cambios manuales recientes.',
+    'Interfaz de Biblia más limpia y discreta (sin selectores duplicados de capítulo/versículo) y corrección de créditos en Acerca de (Guiffor Diaz).',
   ],
   tenEnCuenta: [
-    'Al proyectar cualquier diapositiva, versículo o alabanza en modo normal, Lectura Continua se desactiva automáticamente conservando tu velocidad preferida.',
-    'Todos los datos propios del usuario se almacenan fuera de la carpeta de instalación (userData) en modo 100% offline.',
+    'Si un video de YouTube restringe su inserción (Error 153), usa los botones directos para abrirlo en el navegador externo o activar un Ambiente Dinámico local.',
+    'Tus alabanzas propias, correcciones e imágenes locales siguen resguardadas fuera de la carpeta de instalación (userData) al actualizar.',
   ],
 };
 

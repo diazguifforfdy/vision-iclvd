@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     status: () => ipcRenderer.invoke('remote:status'),
     setPin: (pin) => ipcRenderer.invoke('remote:set-pin', pin),
     syncState: (payload) => ipcRenderer.send('remote:sync-state', payload),
+    syncSongs: (list) => ipcRenderer.send('remote:sync-songs', list),
     onCommand: (callback) => onChannel('remote:command', callback),
     onClientsChange: (callback) => onChannel('remote:clients', callback),
     sendChat: (payload) => ipcRenderer.invoke('remote:chat-send', payload),

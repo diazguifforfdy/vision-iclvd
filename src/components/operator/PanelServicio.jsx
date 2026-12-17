@@ -31,7 +31,7 @@ export default function PanelServicio({
     alineacionHorizontal, mostrarGuiasSeguras,
     listaCulto, planServicio, quitarDeListaCulto, moverItemListaCulto,
     reordenarListaCulto, vaciarListaCulto, reemplazarListaCulto,
-    modoImagen, iluminacion, alertaEmergencia, velocidadCintillo,
+    modoImagen, iluminacion, alertaEmergencia, velocidadCintillo, aplicarAmbiente,
   } = useStore();
 
   const [expandList, setExpandList] = useState(false);
@@ -155,6 +155,11 @@ export default function PanelServicio({
                 ambientePreset={ambientePreset}
                 modoImagen={modoImagen}
                 preview
+                onOpenExternal={(url) => {
+                  if (window.electronAPI?.openExternal) window.electronAPI.openExternal(url);
+                  else window.open(url, '_blank', 'noopener,noreferrer');
+                }}
+                onFallbackLocalAmbient={() => aplicarAmbiente(ambientePreset && ambientePreset !== 'ninguno' ? ambientePreset : 'aurora-esmeralda')}
               />
               {mostrarGuiasSeguras && (
                 <div className="absolute inset-0 z-20 pointer-events-none">

@@ -22,7 +22,18 @@ const ALLOWED_COMMANDS = new Set([
   'timer-reset',
   'add-to-setlist',
   'pastor-project',
+  'remote-select-song',
+  'remote-project-bible',
 ]);
+
+function normalizeSearchText(str) {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function getLocalIPv4Addresses() {
   const nets = os.networkInterfaces();
@@ -66,6 +77,7 @@ class RemoteServer {
     this.nextClientId = 1;
     this.chatMessages = []; // Mensajes internos en red local (nunca se proyectan al público)
     this.prayers = []; // Peticiones de oración recibidas desde cabina, WhatsApp, Zoom o diáconos por WiFi
+    this.songsCatalog = []; // Índice ligero en memoria para búsqueda rápida de alabanzas en red local
     this.latestState = {
       texto: 'Dios te bendiga, eres Bienvenido',
       textoConAcordes: 'Dios te bendiga, eres Bienvenido',
@@ -84,6 +96,49 @@ class RemoteServer {
       stageTimer: { running: false, durationSec: 1800, remainingSec: 1800, label: 'Predicación', endsAt: null },
     };
     this.keepAliveTimer = null;
+  }
+
+  updateSongsCatalog(list) {
+    if (!Array.isArray(list)) {
+      this.songsCatalog = [];
+      return;
+    }
+    this.songsCatalog = list.map((s) => {
+      const titulo = String(s?.titulo || '').trim();
+      const autor = String(s?.autor || '').trim();
+      const preview = String(s?.preview || '').trim();
+      return {
+        id: s?.id ?? titulo,
+        titulo,
+        autor,
+        tono: String(s?.tono || '').trim(),
+        himnario: String(s?.himnario || '').trim(),
+        preview,
+        _normTitle: normalizeSearchText(titulo),
+        _normAll: normalizeSearchText(`${titulo} ${autor} ${preview}`),
+      };
+    });
+  }
+
+  searchSongs(rawQuery, limit = 25) {
+    const q = normalizeSearchText(rawQuery);
+    if (!q) {
+      return this.songsCatalog.slice(0, limit).map(({ _normTitle, _normAll, ...rest }) => rest);
+    }
+    const tokens = q.split(' ').filter(Boolean);
+    const matches = [];
+    for (const song of this.songsCatalog) {
+      let score = 0;
+      if (song._normTitle === q) score = 100;
+      else if (song._normTitle.startsWith(q)) score = 80;
+      else if (song._normTitle.includes(q)) score = 60;
+      else if (tokens.every((t) => song._normAll.includes(t))) score = 35;
+      if (score > 0) {
+        matches.push({ score, song });
+      }
+    }
+    matches.sort((a, b) => b.score - a.score || a.song.titulo.localeCompare(b.song.titulo, 'es'));
+    return matches.slice(0, limit).map(({ song: { _normTitle, _normAll, ...rest } }) => rest);
   }
 
   addPrayer({ nombre = 'Hermano/a', categoria = 'General', texto = '', origen = 'WiFi' } = {}) {
@@ -421,6 +476,16 @@ class RemoteServer {
           res.end(JSON.stringify({ error: err?.message || String(err) }));
           return;
         }
+      }
+
+      // 3d) API ligera de búsqueda de Alabanzas en red local (Control Remoto y Portal del Pastor)
+      if (req.method === 'GET' && pathname === '/api/songs/search') {
+        const q = urlObj.searchParams.get('q') || '';
+        const limit = Math.max(1, Math.min(50, Number(urlObj.searchParams.get('limit')) || 25));
+        const items = this.searchSongs(q, limit);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ items, total: this.songsCatalog.length }));
+        return;
       }
 
       // 4) Stream SSE en tiempo real

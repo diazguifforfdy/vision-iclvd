@@ -1,11 +1,26 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react';
 import { useStore } from '../../store';
 import {
   Search, X, FileText, BookMarked, ListPlus, Upload, RotateCcw, Database,
-  Play, Pause, ChevronUp, ChevronDown, Square, ScrollText, Gauge,
+  Play, Pause, ChevronUp, ChevronDown, Square, ScrollText, Gauge, Radio,
 } from 'lucide-react';
 
 const ANIOS = Array.from({ length: 1965 - 1947 + 1 }, (_, i) => 1947 + i);
+const PAGE_STEP = 50;
+
+// Conserva el estado de navegación en sesión al cambiar de pestaña y volver a Mensajes
+const mensajesSessionCache = {
+  termino: '',
+  resultados: [],
+  anio: '',
+  fuenteFiltro: '',
+  abierto: null,
+  parrafoActivoNumero: null,
+  visibleCount: PAGE_STEP,
+  listScrollTop: 0,
+  readerScrollTop: 0,
+  lastExternalTargetKey: null,
+};
 
 // Renderiza un fragmento FTS5 donde los términos coincidentes vienen entre [[ y ]]
 function HighlightedSnippet({ text }) {
@@ -58,18 +73,34 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
   const stopTeleprompter = useStore((s) => s.stopTeleprompter);
   const api = window.electronAPI?.mensajes;
 
-  const [termino, setTermino] = useState('');
-  const [resultados, setResultados] = useState([]);
-  const [anio, setAnio] = useState('');
-  const [fuenteFiltro, setFuenteFiltro] = useState('');
+  const [termino, setTermino] = useState(() => mensajesSessionCache.termino);
+  const [resultados, setResultados] = useState(() => mensajesSessionCache.resultados);
+  const [anio, setAnio] = useState(() => mensajesSessionCache.anio);
+  const [fuenteFiltro, setFuenteFiltro] = useState(() => mensajesSessionCache.fuenteFiltro);
   const [lista, setLista] = useState([]);
-  const [abierto, setAbierto] = useState(null); // { mensaje, parrafos }
+  const [abierto, setAbierto] = useState(() => mensajesSessionCache.abierto); // { mensaje, parrafos }
   const [error, setError] = useState(null);
-  const [parrafoActivoNumero, setParrafoActivoNumero] = useState(null);
+  const [parrafoActivoNumero, setParrafoActivoNumero] = useState(() => mensajesSessionCache.parrafoActivoNumero);
   const [parrafoObjetivo, setParrafoObjetivo] = useState(null);
   const [parrafoIrA, setParrafoIrA] = useState('');
   const [cargando, setCargando] = useState(true);
   const [importandoDb, setImportandoDb] = useState(false);
+
+  const listScrollRef = useRef(null);
+  const readerScrollRef = useRef(null);
+  const restoredListScrollRef = useRef(false);
+  const restoredReaderScrollRef = useRef(false);
+  const isFirstFilterRunRef = useRef(true);
+
+  // Mantiene sincronizada la caché de sesión en tiempo real
+  useEffect(() => {
+    mensajesSessionCache.termino = termino;
+    mensajesSessionCache.resultados = resultados;
+    mensajesSessionCache.anio = anio;
+    mensajesSessionCache.fuenteFiltro = fuenteFiltro;
+    mensajesSessionCache.abierto = abierto;
+    mensajesSessionCache.parrafoActivoNumero = parrafoActivoNumero;
+  }, [termino, resultados, anio, fuenteFiltro, abierto, parrafoActivoNumero]);
 
   const cargarLista = useCallback(() => {
     if (!api) { setCargando(false); return; }
@@ -139,17 +170,22 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
     api.contenido(mensajeId)
       .then((d) => {
         if (d && !d.error) {
+          mensajesSessionCache.readerScrollTop = 0;
           setAbierto(d);
           setParrafoActivoNumero(parrafoNumero != null ? String(parrafoNumero) : null);
           setParrafoObjetivo(parrafoNumero != null ? parrafoNumero : null);
+          if (readerScrollRef.current) readerScrollRef.current.scrollTop = 0;
         }
       })
       .catch(() => {});
   }, [api]);
 
-  // Direccionamiento directo desde Copiloto IA hacia un folleto/párrafo o búsqueda de tema
+  // Direccionamiento directo desde Copiloto IA hacia un folleto/párrafo o búsqueda de tema (sin re-disparar al volver de otra pestaña)
   useEffect(() => {
     if (!externalTarget) return;
+    const targetKey = `${externalTarget.ts || ''}|${externalTarget.mensajeId || ''}|${externalTarget.numero || ''}|${externalTarget.query || ''}`;
+    if (targetKey === mensajesSessionCache.lastExternalTargetKey) return;
+    mensajesSessionCache.lastExternalTargetKey = targetKey;
     if (externalTarget.mensajeId) {
       abrirMensaje(externalTarget.mensajeId, externalTarget.numero);
     } else if (externalTarget.query) {
@@ -171,12 +207,21 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
     return lista.filter((m) => m.fuente === fuenteFiltro);
   }, [lista, fuenteFiltro]);
 
-  // Scroll infinito progresivo de 50 en 50 (mismo comportamiento fluido que Alabanzas, sin botones de página)
-  const PAGE_STEP = 50;
-  const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
+  // Scroll infinito progresivo de 50 en 50 (preservando cantidad cargada en sesión)
+  const [visibleCount, setVisibleCount] = useState(() => mensajesSessionCache.visibleCount || PAGE_STEP);
 
   useEffect(() => {
+    mensajesSessionCache.visibleCount = visibleCount;
+  }, [visibleCount]);
+
+  useEffect(() => {
+    if (isFirstFilterRunRef.current) {
+      isFirstFilterRunRef.current = false;
+      return;
+    }
     setVisibleCount(PAGE_STEP);
+    mensajesSessionCache.listScrollTop = 0;
+    if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
   }, [anio, fuenteFiltro, termino]);
 
   const listaVisible = useMemo(
@@ -184,12 +229,35 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
     [listaFiltrada, visibleCount]
   );
 
+  // Restaura la posición de scroll del listado al volver a la pestaña Mensajes
+  useLayoutEffect(() => {
+    if (restoredListScrollRef.current || cargando) return;
+    if (listScrollRef.current && mensajesSessionCache.listScrollTop > 0) {
+      listScrollRef.current.scrollTop = mensajesSessionCache.listScrollTop;
+    }
+    restoredListScrollRef.current = true;
+  }, [cargando, listaVisible.length, resultados.length]);
+
+  // Restaura la posición de scroll del lector al volver a la pestaña Mensajes
+  useLayoutEffect(() => {
+    if (restoredReaderScrollRef.current || !abierto) return;
+    if (readerScrollRef.current && mensajesSessionCache.readerScrollTop > 0) {
+      readerScrollRef.current.scrollTop = mensajesSessionCache.readerScrollTop;
+    }
+    restoredReaderScrollRef.current = true;
+  }, [abierto]);
+
   const handleListScroll = useCallback((e) => {
     const el = e.currentTarget;
+    mensajesSessionCache.listScrollTop = el.scrollTop;
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 260) {
       setVisibleCount((prev) => (prev < listaFiltrada.length ? prev + PAGE_STEP : prev));
     }
   }, [listaFiltrada.length]);
+
+  const handleReaderScroll = useCallback((e) => {
+    mensajesSessionCache.readerScrollTop = e.currentTarget.scrollTop;
+  }, []);
 
   // Aplana párrafos + sub-diapositivas en una lista de "slides"
   const diapositivas = useMemo(() => {
@@ -233,6 +301,15 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     el.classList.add('ring-2', 'ring-yellow-400/50');
     setTimeout(() => el.classList.remove('ring-2', 'ring-yellow-400/50'), 2000);
+  };
+
+  // Acceso rápido para saltar directamente al párrafo que está "En Vivo"
+  const irAParrafoEnVivo = () => {
+    if (!parrafoActivoNumero || !diapositivas.length) return;
+    const exact = diapositivas.find((s) => s.etiqueta === String(parrafoActivoNumero));
+    const fallbackNum = parseInt(String(parrafoActivoNumero), 10);
+    const slide = exact || (Number.isFinite(fallbackNum) ? diapositivas.find((s) => s.numero === fallbackNum) : null);
+    if (slide) resaltarSlide(slide);
   };
 
   const isScrollModeForOpen = Boolean(
@@ -432,6 +509,7 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
             )}
           </div>
           <div
+            ref={listScrollRef}
             onScroll={handleListScroll}
             className="flex-1 overflow-y-auto p-2 custom-scrollbar space-y-1"
           >
@@ -520,7 +598,11 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
         </aside>
         <div onMouseDown={onListSplitterDown} className="w-1.5 shrink-0 cursor-col-resize bg-zinc-800/60 hover:bg-blue-500/60 transition-colors" title="Arrastrar para ajustar" />
 
-        <main className="flex-1 min-w-0 overflow-y-auto p-6 custom-scrollbar">
+        <main
+          ref={readerScrollRef}
+          onScroll={handleReaderScroll}
+          className="flex-1 min-w-0 overflow-y-auto p-6 custom-scrollbar"
+        >
           {abierto ? (
             <div className="max-w-3xl mx-auto space-y-5">
               <div className="border-b border-zinc-800 pb-4 space-y-3">
@@ -535,6 +617,17 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center justify-end gap-2 text-xs text-zinc-400 shrink-0">
+                    {parrafoActivoNumero && (
+                      <button
+                        type="button"
+                        onClick={irAParrafoEnVivo}
+                        title={`Ir al párrafo proyectado en vivo (Párr. ${parrafoActivoNumero})`}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold transition border bg-emerald-500/15 border-emerald-500/40 text-emerald-200 hover:bg-emerald-500/25"
+                      >
+                        <Radio size={13} className="text-emerald-400" />
+                        <span>En Vivo ({parrafoActivoNumero})</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => (isScrollModeForOpen ? stopTeleprompter() : iniciarLecturaContinua())}
