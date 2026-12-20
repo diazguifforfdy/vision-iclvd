@@ -3,8 +3,8 @@
 
   const cfg = window.VISION_CONFIG || {};
   const fallback = cfg.fallbackRelease || {
-    tag: 'v1.0.2',
-    name: 'Vision ICLVD v1.0.2',
+    tag: 'v1.0.3',
+    name: 'Vision ICLVD v1.0.3',
     date: '2026-12-15',
     sizeMB: '150.0 MB',
     downloadUrl: 'https://github.com/diazguifforfdy/vision-iclvd/releases/latest',

@@ -1,3 +1,14 @@
+## Vision ICLVD v1.0.3 — Lectura, Calendario, Remoto y Audio compartido
+
+- Lectura Continua: control de fuente A−/A+, persistencia, pausa suave ante movimiento manual.
+- Mensajes: salto y resaltado del párrafo exacto desde búsqueda FTS5.
+- Remoto en segundo plano (sin cambiar de pestaña) y `remote-ui` responsivo (2 columnas ≥ 900px).
+- Calendario mensual de cultos con historial, edición y clonación.
+- Detector de voz pasivo (Zoom/ManyCam), avisos de saturación/silencio y Auto-Culto difuso con anti-salto.
+- Fix: `modoBilingue is not defined`.
+
+---
+
 ## Vision ICLVD v1.0.2 — Corrección de inicio + Mejoras de v1.0.1
 
 ### Corrección incluida

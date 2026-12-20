@@ -1,10 +1,15 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.0.2',
-  titulo: 'Vision ICLVD v1.0.2',
+  version: '1.0.3',
+  titulo: 'Vision ICLVD v1.0.3',
   subtitulo: 'Fondos Offline y Bucle MP4, Extracción en Cascada de Alabanzas, Persistencia en Mensajes y Mejoras en Remoto WiFi',
   puedesHacer: [
+    'Lectura Continua con A−/A+ (80–160%) persistente, mejor interlineado/contraste y pausa suave al mover manualmente.',
+    'Abrir un resultado de búsqueda en Mensajes y saltar al párrafo exacto resaltado.',
+    'Control remoto en segundo plano (no cambia la pestaña de la PC) y remoto en 2 columnas en pantallas grandes.',
+    'Calendario mensual de cultos en Plan de Servicio con historial por día, edición y clonación.',
+    'Detector de voz en modo pasivo (convive con Zoom/ManyCam), avisos de saturación/silencio y Auto-Culto sobre todo el himnario.',
     'Priorizar fondos locales, videos MP4 en bucle continuo sin audio y Ambientes Dinámicos 100% offline, con salida rápida ante Error 153 de YouTube sin bloquear la vista previa.',
     'Extraer letras en Nueva Alabanza mediante cascada automática (subtítulos CC → descripción limpia → búsqueda por título) o transcribir audio local en segundo plano con separación vocal opcional sin borrar texto previo.',
     'Cambiar de pestaña y regresar a Mensajes conservando intactos el folleto abierto, filtros, párrafo En Vivo y posición exacta de scroll, con botón rápido para ir al párrafo activo.',

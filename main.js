@@ -34,6 +34,10 @@ async function writeFileAtomic(filePath, content) {
 // Se fuerza la ruta original para no perder los datos ya guardados.
 app.setPath('userData', path.join(app.getPath('appData'), 'proyector-web-iclvd'));
 
+// Modo pasivo/compartido de captura de audio: impide que Chromium/WebRTC modifique
+// el volumen o la ganancia del micrófono en el SO mientras operan Zoom o ManyCam.
+app.commandLine.appendSwitch('disable-features', 'WebRtcAllowInputVolumeAdjustment');
+
 // Manejo global de errores no capturados en el proceso principal:
 // se registran en consola para evitar cierres silenciosos.
 process.on('uncaughtException', (err) => {

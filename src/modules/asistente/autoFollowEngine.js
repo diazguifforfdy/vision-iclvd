@@ -247,6 +247,43 @@ export function syncSongsIndex(songs = [], options = {}) {
   return getSongsIndexStats();
 }
 
+// Distancia de edición acotada <= 1 para tolerar pequeñas variaciones fonéticas/ASR en palabras >= 5 letras
+export function isFuzzyWordMatch(a, b) {
+  if (a === b) return true;
+  const la = a.length;
+  const lb = b.length;
+  if (la < 5 || lb < 5 || Math.abs(la - lb) > 1) return false;
+  if (a[0] !== b[0] || a[1] !== b[1]) return false;
+
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+  while (i < la && j < lb) {
+    if (a[i] === b[j]) {
+      i += 1;
+      j += 1;
+    } else {
+      // Transposición adyacente (ej. "magestad" / "majestad" o inversión rápida)
+      if (i + 1 < la && j + 1 < lb && a[i] === b[j + 1] && a[i + 1] === b[j]) {
+        edits += 1;
+        i += 2;
+        j += 2;
+      } else {
+        edits += 1;
+        if (la > lb) i += 1;
+        else if (lb > la) j += 1;
+        else {
+          i += 1;
+          j += 1;
+        }
+      }
+      if (edits > 1) return false;
+    }
+  }
+  if (i < la || j < lb) edits += 1;
+  return edits <= 1;
+}
+
 function collectCandidateSongEntries(recentWords) {
   if (indexedSongs.length === 0 || recentWords.length === 0) return indexedSongs;
   const candidateIds = new Set();
@@ -260,7 +297,12 @@ function collectCandidateSongEntries(recentWords) {
 
     for (let w = 0; w < dictWords.length; w += 1) {
       const dw = dictWords[w];
-      if (dw === tok || dw.startsWith(tok) || (tok.length >= 5 && tok.startsWith(dw))) {
+      if (
+        dw === tok ||
+        dw.startsWith(tok) ||
+        (tok.length >= 5 && tok.startsWith(dw)) ||
+        (tok.length >= 5 && dw.length >= 5 && isFuzzyWordMatch(tok, dw))
+      ) {
         const postings = tokenToSongIds.get(dw);
         if (postings) {
           for (let p = 0; p < postings.length; p += 1) {
@@ -279,9 +321,18 @@ function collectCandidateSongEntries(recentWords) {
   return entries;
 }
 
+function hasFuzzyTokenInSet(word, tokenList) {
+  for (let i = 0; i < tokenList.length; i += 1) {
+    const target = tokenList[i];
+    if (target === word) return 1;
+    if (word.length >= 5 && target.length >= 5 && isFuzzyWordMatch(word, target)) return 0.82;
+  }
+  return 0;
+}
+
 /**
- * Busca coincidencias de la frase reciente cantada/hablada usando el índice normalizado de alabanzas.
- * Si `songs` cambió (alta, edición o importación), sincroniza incrementalmente antes de consultar.
+ * Busca coincidencias de la frase reciente cantada/hablada consultando el índice completo del himnario
+ * con coincidencia exacta y difusa ligera (tolerante a variaciones de transcripción en vivo).
  */
 export function detectSungSong(recentTranscript, songs = null, limit = 3) {
   const cleanRecent = normalizeLyricText(recentTranscript).slice(-220);
@@ -298,6 +349,7 @@ export function detectSungSong(recentTranscript, songs = null, limit = 3) {
   const recentWords = significantWords(cleanRecent);
   if (recentWords.length < 2) return [];
   const recentSet = new Set(recentWords);
+  const recentUnique = Array.from(recentSet).slice(-14);
 
   const recentTokens = cleanRecent.split(' ').filter(Boolean);
   const trigrams = [];
@@ -315,7 +367,7 @@ export function detectSungSong(recentTranscript, songs = null, limit = 3) {
 
   for (let c = 0; c < candidates.length; c += 1) {
     const entry = candidates[c];
-    const { songRef, normTitle, titleWithoutNum, titleWords, normLyrics } = entry;
+    const { songRef, normTitle, titleWithoutNum, titleWords, normLyrics, tokens } = entry;
     let score = 0;
 
     // 1) Coincidencia directa del título completo dentro de lo escuchado
@@ -336,25 +388,43 @@ export function detectSungSong(recentTranscript, songs = null, limit = 3) {
     }
 
     // 3) Respaldo de bigramas cuando el canto recién comienza o hay ruido ambiental
+    let matchedBigrams = 0;
     if (matchedTrigrams === 0 && bigrams.length > 0) {
-      let matchedBigrams = 0;
       for (let b = 0; b < bigrams.length; b += 1) {
         const bg = bigrams[b];
         if (normLyrics.includes(bg) || normTitle.includes(bg)) matchedBigrams += 1;
       }
       if (matchedBigrams >= 2) {
         score += Math.min(48, matchedBigrams * 16);
+      } else if (matchedBigrams === 1) {
+        score += 18;
       }
     }
 
-    // 4) Coincidencia de palabras significativas en título
+    // 4) Coincidencia exacta o difusa en palabras significativas del título
     if (titleWords.length >= 2) {
       let titleHits = 0;
       for (let w = 0; w < titleWords.length; w += 1) {
-        if (recentSet.has(titleWords[w])) titleHits += 1;
+        const tw = titleWords[w];
+        if (recentSet.has(tw)) titleHits += 1;
+        else if (hasFuzzyTokenInSet(tw, recentUnique) > 0) titleHits += 0.85;
       }
-      if (titleHits >= 2 && titleHits / titleWords.length >= 0.6) {
+      if (titleHits >= 1.8 && titleHits / titleWords.length >= 0.58) {
         score += 36;
+      }
+    }
+
+    // 5) Coincidencia difusa de vocabulario del himno cuando ASR altera ligeramente una palabra
+    if (score < 62 && recentUnique.length >= 3) {
+      let fuzzyHits = 0;
+      for (let r = 0; r < recentUnique.length; r += 1) {
+        const rw = recentUnique[r];
+        if (tokens.includes(rw)) fuzzyHits += 1;
+        else if (rw.length >= 5 && hasFuzzyTokenInSet(rw, tokens) > 0) fuzzyHits += 0.82;
+      }
+      const coverage = fuzzyHits / Math.min(6, recentUnique.length);
+      if (fuzzyHits >= 2.6 && coverage >= 0.62) {
+        score += Math.round(coverage * 42);
       }
     }
 
@@ -375,25 +445,41 @@ const stanzaNormCache = new WeakMap();
 function getNormalizedStanzas(stanzas) {
   let cached = stanzaNormCache.get(stanzas);
   if (cached && cached.length === stanzas.length) return cached;
-  cached = stanzas.map((st) => {
+  const rawNorms = stanzas.map((st) => {
     const raw = typeof st === 'string' ? st : st?.texto || '';
+    const tipo = typeof st === 'object' && st?.tipo ? String(st.tipo) : '';
     const norm = normalizeLyricText(raw);
     const words = significantWords(norm);
-    return { norm, words, uniqueWords: Array.from(new Set(words)) };
+    const explicitChorus = /\b(coro|chorus|estribillo)\b/i.test(tipo);
+    return { norm, tipo, explicitChorus, words, uniqueWords: Array.from(new Set(words)) };
   });
+
+  // Detecta también estribillos repetidos aunque no tengan etiqueta "Coro"
+  const freqByNorm = new Map();
+  for (const item of rawNorms) {
+    if (item.norm.length >= 16) {
+      freqByNorm.set(item.norm, (freqByNorm.get(item.norm) || 0) + 1);
+    }
+  }
+  cached = rawNorms.map((item) => ({
+    ...item,
+    isChorus: item.explicitChorus || (freqByNorm.get(item.norm) || 0) > 1,
+  }));
   stanzaNormCache.set(stanzas, cached);
   return cached;
 }
 
 /**
- * Determina el índice de estrofa más probable para la alabanza activa según las últimas palabras cantadas.
+ * Seguimiento de estrofas por ventana deslizante (prioriza estrofa actual, siguiente y coro)
+ * con umbral anti-salto para repeticiones ("x2", coros repetidos) y mosaicos.
  */
 export function detectActiveStanzaIndex(recentTranscript, stanzas = [], currentIndex = -1) {
   if (!Array.isArray(stanzas) || stanzas.length === 0) return null;
-  const cleanRecent = normalizeLyricText(recentTranscript).slice(-140);
+  const cleanRecent = normalizeLyricText(recentTranscript).slice(-150);
   const recentWords = significantWords(cleanRecent);
   if (recentWords.length < 2) return null;
-  const recentSet = new Set(recentWords.slice(-14));
+  const recentWindow = recentWords.slice(-14);
+  const recentSet = new Set(recentWindow);
 
   const recentTokens = cleanRecent.split(' ').filter(Boolean).slice(-16);
   const bigrams = [];
@@ -402,16 +488,22 @@ export function detectActiveStanzaIndex(recentTranscript, stanzas = [], currentI
   }
 
   const preparedStanzas = getNormalizedStanzas(stanzas);
+  const scores = new Array(preparedStanzas.length).fill(0);
+  const bigramCounts = new Array(preparedStanzas.length).fill(0);
+  const hitCounts = new Array(preparedStanzas.length).fill(0);
+
   let bestIdx = -1;
   let bestScore = 0;
 
   for (let i = 0; i < preparedStanzas.length; i += 1) {
-    const { norm, words, uniqueWords } = preparedStanzas[i];
+    const { norm, words, uniqueWords, isChorus } = preparedStanzas[i];
     if (words.length === 0) continue;
 
     let hits = 0;
     for (let u = 0; u < uniqueWords.length; u += 1) {
-      if (recentSet.has(uniqueWords[u])) hits += 1;
+      const uw = uniqueWords[u];
+      if (recentSet.has(uw)) hits += 1;
+      else if (uw.length >= 5 && hasFuzzyTokenInSet(uw, recentWindow) > 0) hits += 0.8;
     }
 
     let bigramHits = 0;
@@ -421,19 +513,57 @@ export function detectActiveStanzaIndex(recentTranscript, stanzas = [], currentI
     }
 
     const coverage = hits / Math.min(8, Math.max(2, words.length));
-    const continuityBonus = i === currentIndex + 1 ? 0.14 : i === currentIndex ? 0.05 : 0;
-    const score = coverage * 0.65 + Math.min(0.48, bigramHits * 0.18) + continuityBonus;
 
-    if (((hits >= 2 && bigramHits >= 1) || hits >= 3) && score > bestScore) {
+    // Ventana deslizante centrada en: estrofa actual, estrofa siguiente inmediata y Coro
+    let windowBonus = 0;
+    if (currentIndex >= 0) {
+      if (i === currentIndex + 1) windowBonus = 0.16;
+      else if (i === currentIndex) windowBonus = 0.10;
+      else if (isChorus) windowBonus = 0.13;
+      else if (i === currentIndex + 2) windowBonus = 0.04;
+    } else if (i === 0) {
+      windowBonus = 0.05;
+    }
+
+    const score = coverage * 0.65 + Math.min(0.48, bigramHits * 0.18) + windowBonus;
+    scores[i] = score;
+    bigramCounts[i] = bigramHits;
+    hitCounts[i] = hits;
+
+    if (((hits >= 1.8 && bigramHits >= 1) || hits >= 2.8) && score > bestScore) {
       bestScore = score;
       bestIdx = i;
     }
   }
 
-  if (bestIdx >= 0 && bestScore >= 0.44) {
-    return { index: bestIdx, confidence: Math.min(99, Math.round(bestScore * 100)) };
+  if (bestIdx < 0 || bestScore < 0.44) {
+    return null;
   }
-  return null;
+
+  // Umbral anti-salto cuando ya hay una estrofa activa en pantalla (evita saltos erráticos en repeticiones)
+  if (currentIndex >= 0 && currentIndex < preparedStanzas.length && bestIdx !== currentIndex) {
+    const currentScore = scores[currentIndex] || 0;
+    const targetIsInSlidingWindow =
+      bestIdx === currentIndex + 1 ||
+      preparedStanzas[bestIdx]?.isChorus ||
+      bestIdx === currentIndex + 2;
+
+    if (targetIsInSlidingWindow) {
+      // Si la estrofa actual sigue coincidiendo fuerte (repetición de línea/coro), exige margen claro
+      if (currentScore >= 0.42 && bestScore - currentScore < 0.12) {
+        return { index: currentIndex, confidence: Math.min(99, Math.round(currentScore * 100)) };
+      }
+    } else {
+      // Salto fuera de ventana (retroceso lejano o salto de varias estrofas): exige confianza alta anti-salto
+      if (bestScore < 0.66 || bestScore - currentScore < 0.22 || (bigramCounts[bestIdx] < 2 && hitCounts[bestIdx] < 3.6)) {
+        return currentScore >= 0.36
+          ? { index: currentIndex, confidence: Math.min(99, Math.round(currentScore * 100)) }
+          : null;
+      }
+    }
+  }
+
+  return { index: bestIdx, confidence: Math.min(99, Math.round(bestScore * 100)) };
 }
 
 export function getSongsVocabularyTerms(maxTerms = 900) {

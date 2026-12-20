@@ -1178,16 +1178,20 @@ function Operador() {
     return () => { cancelled = true; };
   }, [modoBilingue, selectedBook, selectedChapter, englishBibleReady]);
 
+  // Contexto independiente del Control Remoto para operar en segundo plano sin cambiar activeTab en la PC
+  const [remoteMediaContext, setRemoteMediaContext] = useState(null);
+
   const selectedSongDetailedStanzas = useMemo(
     () => (cancionSeleccionada ? extraerEstrofasDetalladas(cancionSeleccionada) : []),
     [cancionSeleccionada]
   );
 
   // Proyecta una estrofa por índice: limpia acordes en proyector, conserva acordes y siguiente diapositiva en Stage/Atril
-  const proyectarEstrofa = (song, index, { manual = true } = {}) => {
+  const proyectarEstrofa = (song, index, { manual = true, fromRemote = false } = {}) => {
     const detailed = extraerEstrofasDetalladas(song);
     if (!detailed.length || index < 0 || index >= detailed.length) return;
     if (manual) markManualAction();
+    if (manual && !fromRemote) setRemoteMediaContext(null);
     const current = detailed[index];
     const next = index + 1 < detailed.length ? detailed[index + 1] : null;
     enviarTexto(current.texto, song?.titulo || song?.ti || '', {
@@ -1200,8 +1204,9 @@ function Operador() {
   };
 
   // Proyecta un versículo (completo o por segmento ordenado) e informa el siguiente al Stage Display
-  const proyectarVersiculo = async (book, chapter, verseNum, spanishText, partInfo = null) => {
+  const proyectarVersiculo = async (book, chapter, verseNum, spanishText, partInfo = null, { fromRemote = false } = {}) => {
     markManualAction();
+    if (!fromRemote) setRemoteMediaContext(null);
     const partSuffix = partInfo && partInfo.totalParts > 1 ? ` (${partInfo.partIdx + 1}/${partInfo.totalParts})` : '';
     const refEs = `${book} ${chapter}:${verseNum}${partSuffix}`;
     const nextVerseText =
@@ -1294,25 +1299,50 @@ function Operador() {
 
   useEffect(() => {
     if (!remoteStatus.running || !window.electronAPI?.remote?.syncState) return;
-    const slides =
-      activeTab === 'biblias'
-        ? currentChapterVerses.map((v, i) => ({
-            tipo: `${selectedBook} ${selectedChapter}:${i + 1}`,
-            texto: v,
-          }))
-        : selectedSongDetailedStanzas;
+    let slides;
+    let activeSlideIndex;
 
-    const activeSlideIndex =
-      activeTab === 'biblias'
-        ? Math.max(-1, selectedVerse - 1)
-        : slides.findIndex((s) => s.texto === textoConAcordes || s.texto === texto);
+    if (remoteMediaContext?.mode === 'bible' && Array.isArray(remoteMediaContext.verses)) {
+      slides = remoteMediaContext.verses.map((v, i) => ({
+        tipo: `${remoteMediaContext.book} ${remoteMediaContext.chapter}:${i + 1}`,
+        texto: v,
+      }));
+      activeSlideIndex = Math.max(-1, (Number(remoteMediaContext.verse) || 1) - 1);
+    } else if (remoteMediaContext?.mode === 'song' && remoteMediaContext.song) {
+      slides = extraerEstrofasDetalladas(remoteMediaContext.song);
+      activeSlideIndex =
+        typeof remoteMediaContext.slideIndex === 'number'
+          ? remoteMediaContext.slideIndex
+          : slides.findIndex((s) => s.texto === textoConAcordes || s.texto === texto);
+    } else if (remoteMediaContext?.mode === 'custom' && Array.isArray(remoteMediaContext.slides)) {
+      slides = remoteMediaContext.slides;
+      activeSlideIndex = remoteMediaContext.slideIndex ?? 0;
+    } else {
+      slides =
+        activeTab === 'biblias'
+          ? currentChapterVerses.map((v, i) => ({
+              tipo: `${selectedBook} ${selectedChapter}:${i + 1}`,
+              texto: v,
+            }))
+          : selectedSongDetailedStanzas;
+
+      activeSlideIndex =
+        activeTab === 'biblias'
+          ? Math.max(-1, selectedVerse - 1)
+          : slides.findIndex((s) => s.texto === textoConAcordes || s.texto === texto);
+    }
+
+    const activeSongKey =
+      remoteMediaContext?.mode === 'song'
+        ? remoteMediaContext.song?.tono || ''
+        : cancionSeleccionada?.tono || '';
 
     window.electronAPI.remote.syncState({
       texto,
       textoConAcordes,
       titulo,
       textoSecundario,
-      tonoActual: tonoActual || cancionSeleccionada?.tono || '',
+      tonoActual: tonoActual || activeSongKey,
       etiquetaSeccion,
       siguienteTexto,
       siguienteEtiqueta,
@@ -1332,6 +1362,7 @@ function Operador() {
     tonoActual, etiquetaSeccion, siguienteTexto, siguienteEtiqueta, isBlackout, showText,
     alertaEmergencia, selectedSongDetailedStanzas, currentChapterVerses, selectedBook,
     selectedChapter, selectedVerse, cancionSeleccionada, listaCulto, planServicio, stageTimer,
+    remoteMediaContext,
   ]);
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -1385,14 +1416,19 @@ function Operador() {
         }
         case 'b':
         case 'B':
+          markManualAction();
           toggleBlackout();
           break;
         case 'c':
         case 'C':
+          markManualAction();
           toggleText();
           break;
         case 'Escape':
-          if (texto || textoSecundario) setEstado({ texto: '', titulo: '', textoSecundario: '', tituloSecundario: '', textoConAcordes: '' });
+          if (texto || textoSecundario) {
+            markManualAction();
+            setEstado({ texto: '', titulo: '', textoSecundario: '', tituloSecundario: '', textoConAcordes: '' });
+          }
           break;
         default:
           break;
@@ -1830,35 +1866,76 @@ function Operador() {
     }
   };
 
-  const activarItemListaCulto = (item) => {
+  const activarItemListaCulto = (item, { background = false } = {}) => {
     if (!item) return;
     markManualAction();
     if (item.tipo === 'alabanza' && item.data?.cancion) {
-      setCancionSeleccionada(item.data.cancion);
-      setShowForm(false);
-      setActiveTab('canciones');
-      proyectarEstrofa(item.data.cancion, 0);
+      if (background) {
+        setRemoteMediaContext({ mode: 'song', song: item.data.cancion, slideIndex: 0 });
+        proyectarEstrofa(item.data.cancion, 0, { manual: true, fromRemote: true });
+      } else {
+        setCancionSeleccionada(item.data.cancion);
+        setShowForm(false);
+        setActiveTab('canciones');
+        proyectarEstrofa(item.data.cancion, 0);
+      }
     } else if (item.tipo === 'biblia' && (item.data || item.book)) {
       const libro = item.data?.libro || item.book;
-      const cap = item.data?.capitulo || item.chapter || 1;
-      const ver = item.data?.versiculo || item.verse || 1;
-      const txt = item.data?.texto || item.texto || '';
-      setActiveTab('biblias');
-      if (libro) setSelectedBook(libro);
-      setSelectedChapter(cap);
-      setSelectedVerse(ver);
-      if (txt) {
-        proyectarVersiculo(libro, cap, ver, txt);
+      const cap = Number(item.data?.capitulo || item.chapter) || 1;
+      const ver = Number(item.data?.versiculo || item.verse) || 1;
+      const chapterVerses =
+        bibliaData.find((b) => b.book === libro)?.chapters?.find((c) => c.chapter === cap)?.verses || [];
+      const txt = item.data?.texto || item.texto || chapterVerses[ver - 1] || '';
+      if (background) {
+        setRemoteMediaContext({ mode: 'bible', book: libro, chapter: cap, verse: ver, verses: chapterVerses });
+        if (txt) {
+          const nextTxt = chapterVerses[ver] || '';
+          proyectarVersiculo(
+            libro,
+            cap,
+            ver,
+            txt,
+            { nextText: nextTxt, nextLabel: nextTxt ? `${libro} ${cap}:${ver + 1}` : '' },
+            { fromRemote: true }
+          );
+        }
+      } else {
+        setActiveTab('biblias');
+        if (libro) setSelectedBook(libro);
+        setSelectedChapter(cap);
+        setSelectedVerse(ver);
+        if (txt) {
+          proyectarVersiculo(libro, cap, ver, txt);
+        }
       }
     } else if (item.tipo === 'mensaje' && (item.data?.texto || item.texto)) {
-      setActiveTab('mensajes');
-      enviarTexto(item.data?.texto || item.texto, item.data?.tituloProyectado || item.titulo, { etiquetaSeccion: 'MENSAJE' });
+      const msgText = item.data?.texto || item.texto;
+      const msgTitle = item.data?.tituloProyectado || item.titulo;
+      if (background) {
+        setRemoteMediaContext({
+          mode: 'custom',
+          slides: [{ tipo: msgTitle || 'MENSAJE', texto: msgText }],
+          slideIndex: 0,
+        });
+      } else {
+        setActiveTab('mensajes');
+      }
+      enviarTexto(msgText, msgTitle, { etiquetaSeccion: 'MENSAJE' });
     } else if (item.tipo === 'evento') {
-      enviarTexto(item.texto || item.titulo, item.texto ? item.titulo : (item.responsable || planServicio?.nombreServicio || ''), { etiquetaSeccion: 'SERVICIO' });
+      const evtText = item.texto || item.titulo;
+      const evtTitle = item.texto ? item.titulo : (item.responsable || planServicio?.nombreServicio || '');
+      if (background) {
+        setRemoteMediaContext({
+          mode: 'custom',
+          slides: [{ tipo: evtTitle || 'SERVICIO', texto: evtText }],
+          slideIndex: 0,
+        });
+      }
+      enviarTexto(evtText, evtTitle, { etiquetaSeccion: 'SERVICIO' });
     }
   };
 
-  // Handler de comandos recibidos desde Celular / Tablet / Portal del Pastor (Control Remoto WiFi)
+  // Handler de comandos recibidos desde Celular / Tablet / Portal del Pastor (Control Remoto WiFi en segundo plano)
   const remoteCmdHandlerRef = useRef(null);
   remoteCmdHandlerRef.current = ({ action, payload } = {}) => {
     if (action === 'toggle-blackout') {
@@ -1879,7 +1956,7 @@ function Operador() {
       const target =
         (payload?.id && listaCulto.find((it) => it.id === payload.id)) ||
         (typeof payload?.index === 'number' ? listaCulto[payload.index] : null);
-      if (target) activarItemListaCulto(target);
+      if (target) activarItemListaCulto(target, { background: true });
     } else if (action === 'add-to-setlist' && payload && typeof payload === 'object') {
       const matchedSong =
         payload.tipo === 'alabanza'
@@ -1921,14 +1998,12 @@ function Operador() {
       );
       if (matched) {
         markManualAction();
-        setCancionSeleccionada(matched);
-        setShowForm(false);
-        setActiveTab('canciones');
+        setRemoteMediaContext({ mode: 'song', song: matched, slideIndex: 0 });
         if (payload.project !== false) {
-          proyectarEstrofa(matched, 0);
-          mostrarAviso(`🎵 Remoto proyectó: ${matched.titulo}`);
+          proyectarEstrofa(matched, 0, { manual: true, fromRemote: true });
+          mostrarAviso(`🎵 Remoto proyectó en 2° plano: ${matched.titulo}`);
         } else {
-          mostrarAviso(`🎵 Remoto abrió: ${matched.titulo}`);
+          mostrarAviso(`🎵 Remoto preparó: ${matched.titulo}`);
         }
       }
     } else if (action === 'remote-project-bible' && payload?.book) {
@@ -1936,48 +2011,138 @@ function Operador() {
       const chapter = Number(payload.chapter) || 1;
       const verse = Number(payload.verse) || 1;
       const resolvedBook = bibliaData.find((b) => b.book === book);
+      const chapterVerses = resolvedBook?.chapters?.find((c) => c.chapter === chapter)?.verses || [];
       const resolvedText =
         String(payload.text || '').trim() ||
-        resolvedBook?.chapters?.find((c) => c.chapter === chapter)?.verses?.[verse - 1] ||
+        chapterVerses[verse - 1] ||
         '';
       if (resolvedText) {
         markManualAction();
-        setActiveTab('biblias');
-        setSelectedBook(book);
-        setSelectedChapter(chapter);
-        setSelectedVerse(verse);
-        proyectarVersiculo(book, chapter, verse, resolvedText);
-        mostrarAviso(`📖 Remoto proyectó: ${book} ${chapter}:${verse}`);
+        setRemoteMediaContext({ mode: 'bible', book, chapter, verse, verses: chapterVerses });
+        const nextTxt = chapterVerses[verse] || '';
+        proyectarVersiculo(
+          book,
+          chapter,
+          verse,
+          resolvedText,
+          { nextText: nextTxt, nextLabel: nextTxt ? `${book} ${chapter}:${verse + 1}` : '' },
+          { fromRemote: true }
+        );
+        mostrarAviso(`📖 Remoto proyectó en 2° plano: ${book} ${chapter}:${verse}`);
       }
     } else if (action === 'pastor-project' && payload?.texto) {
       markManualAction();
-      enviarTexto(String(payload.texto), String(payload.titulo || ''), {
-        etiquetaSeccion: String(payload.etiquetaSeccion || 'PASTOR'),
+      const noteText = String(payload.texto);
+      const noteTitle = String(payload.titulo || '');
+      const noteTag = String(payload.etiquetaSeccion || 'PASTOR');
+      setRemoteMediaContext({
+        mode: 'custom',
+        slides: [{ tipo: noteTitle || noteTag, texto: noteText }],
+        slideIndex: 0,
       });
-      mostrarAviso(`📖 Proyectado desde Portal del Pastor: ${payload.titulo || ''}`);
+      enviarTexto(noteText, noteTitle, {
+        etiquetaSeccion: noteTag,
+      });
+      mostrarAviso(`📖 Proyectado desde Portal del Pastor: ${noteTitle}`);
     } else if (action === 'select-slide' && typeof payload?.index === 'number') {
       markManualAction();
-      if (activeTab === 'biblias' && currentChapterVerses[payload.index]) {
+      if (remoteMediaContext?.mode === 'bible' && remoteMediaContext.verses?.[payload.index]) {
         const vNum = payload.index + 1;
-        setSelectedVerse(vNum);
-        proyectarVersiculo(selectedBook, selectedChapter, vNum, currentChapterVerses[payload.index]);
+        const verses = remoteMediaContext.verses;
+        const nextTxt = verses[vNum] || '';
+        setRemoteMediaContext({ ...remoteMediaContext, verse: vNum });
+        proyectarVersiculo(
+          remoteMediaContext.book,
+          remoteMediaContext.chapter,
+          vNum,
+          verses[payload.index],
+          { nextText: nextTxt, nextLabel: nextTxt ? `${remoteMediaContext.book} ${remoteMediaContext.chapter}:${vNum + 1}` : '' },
+          { fromRemote: true }
+        );
+      } else if (remoteMediaContext?.mode === 'song' && remoteMediaContext.song) {
+        const detailed = extraerEstrofasDetalladas(remoteMediaContext.song);
+        if (payload.index >= 0 && payload.index < detailed.length) {
+          setRemoteMediaContext({ ...remoteMediaContext, slideIndex: payload.index });
+          proyectarEstrofa(remoteMediaContext.song, payload.index, { manual: true, fromRemote: true });
+        }
+      } else if (activeTab === 'biblias' && currentChapterVerses[payload.index]) {
+        const vNum = payload.index + 1;
+        const nextTxt = currentChapterVerses[vNum] || '';
+        setRemoteMediaContext({
+          mode: 'bible',
+          book: selectedBook,
+          chapter: selectedChapter,
+          verse: vNum,
+          verses: currentChapterVerses,
+        });
+        proyectarVersiculo(
+          selectedBook,
+          selectedChapter,
+          vNum,
+          currentChapterVerses[payload.index],
+          { nextText: nextTxt, nextLabel: nextTxt ? `${selectedBook} ${selectedChapter}:${vNum + 1}` : '' },
+          { fromRemote: true }
+        );
       } else if (cancionSeleccionada) {
-        proyectarEstrofa(cancionSeleccionada, payload.index);
+        setRemoteMediaContext({ mode: 'song', song: cancionSeleccionada, slideIndex: payload.index });
+        proyectarEstrofa(cancionSeleccionada, payload.index, { manual: true, fromRemote: true });
       }
     } else if (action === 'next' || action === 'prev') {
       markManualAction();
       const delta = action === 'next' ? 1 : -1;
-      if (activeTab === 'biblias' && currentChapterVerses.length > 0) {
+      if (remoteMediaContext?.mode === 'bible' && remoteMediaContext.verses?.length > 0) {
+        const verses = remoteMediaContext.verses;
+        const nextV = Math.max(1, Math.min(verses.length, (Number(remoteMediaContext.verse) || 1) + delta));
+        const nextTxt = verses[nextV] || '';
+        setRemoteMediaContext({ ...remoteMediaContext, verse: nextV });
+        proyectarVersiculo(
+          remoteMediaContext.book,
+          remoteMediaContext.chapter,
+          nextV,
+          verses[nextV - 1],
+          { nextText: nextTxt, nextLabel: nextTxt ? `${remoteMediaContext.book} ${remoteMediaContext.chapter}:${nextV + 1}` : '' },
+          { fromRemote: true }
+        );
+      } else if (remoteMediaContext?.mode === 'song' && remoteMediaContext.song) {
+        const detailed = extraerEstrofasDetalladas(remoteMediaContext.song);
+        if (detailed.length > 0) {
+          const curIdx =
+            typeof remoteMediaContext.slideIndex === 'number'
+              ? remoteMediaContext.slideIndex
+              : detailed.findIndex((s) => s.texto === textoConAcordes || s.texto === texto);
+          const nextIdx =
+            curIdx === -1
+              ? (delta > 0 ? 0 : detailed.length - 1)
+              : Math.max(0, Math.min(detailed.length - 1, curIdx + delta));
+          setRemoteMediaContext({ ...remoteMediaContext, slideIndex: nextIdx });
+          proyectarEstrofa(remoteMediaContext.song, nextIdx, { manual: true, fromRemote: true });
+        }
+      } else if (activeTab === 'biblias' && currentChapterVerses.length > 0) {
         const nextV = Math.max(1, Math.min(currentChapterVerses.length, selectedVerse + delta));
-        setSelectedVerse(nextV);
-        proyectarVersiculo(selectedBook, selectedChapter, nextV, currentChapterVerses[nextV - 1]);
+        const nextTxt = currentChapterVerses[nextV] || '';
+        setRemoteMediaContext({
+          mode: 'bible',
+          book: selectedBook,
+          chapter: selectedChapter,
+          verse: nextV,
+          verses: currentChapterVerses,
+        });
+        proyectarVersiculo(
+          selectedBook,
+          selectedChapter,
+          nextV,
+          currentChapterVerses[nextV - 1],
+          { nextText: nextTxt, nextLabel: nextTxt ? `${selectedBook} ${selectedChapter}:${nextV + 1}` : '' },
+          { fromRemote: true }
+        );
       } else if (cancionSeleccionada && selectedSongDetailedStanzas.length > 0) {
         const idx = selectedSongDetailedStanzas.findIndex((s) => s.texto === textoConAcordes || s.texto === texto);
         const nextIdx =
           idx === -1
             ? (delta > 0 ? 0 : selectedSongDetailedStanzas.length - 1)
             : Math.max(0, Math.min(selectedSongDetailedStanzas.length - 1, idx + delta));
-        proyectarEstrofa(cancionSeleccionada, nextIdx);
+        setRemoteMediaContext({ mode: 'song', song: cancionSeleccionada, slideIndex: nextIdx });
+        proyectarEstrofa(cancionSeleccionada, nextIdx, { manual: true, fromRemote: true });
       }
     } else if (action === 'timer-start') {
       const base = stageTimer.remainingSec > 0 ? stageTimer.remainingSec : stageTimer.durationSec;
@@ -2365,6 +2530,8 @@ function Operador() {
           onOpenRemoteSettings={abrirAjustesRemoto}
           onOpenSummary={() => setShowResumenModal(true)}
           remoteActive={remoteStatus.running}
+          allSongs={fullSongsCatalog}
+          onNotify={mostrarAviso}
         />
       ) : (
         <main className="flex-1 flex overflow-hidden">

@@ -654,7 +654,7 @@ export default function SettingsDrawer({
               <div className="min-w-0">
                 <h3 className="text-base font-bold text-zinc-100">Vision ICLVD</h3>
                 <p className="text-xs text-zinc-400">
-                  v{versionApp || '1.0.2'} · Software de proyección ministerial, 100% offline y gratuito
+                  v{versionApp || '1.0.3'} · Software de proyección ministerial, 100% offline y gratuito
                 </p>
               </div>
             </div>
@@ -773,7 +773,7 @@ export default function SettingsDrawer({
               </span>
             </div>
             <p className="text-xs text-zinc-400 leading-relaxed">
-              Versión instalada: <span className="font-mono text-zinc-200 font-semibold">v{versionApp || '1.0.2'}</span> ·
+              Versión instalada: <span className="font-mono text-zinc-200 font-semibold">v{versionApp || '1.0.3'}</span> ·
               El sistema verifica automáticamente al iniciar, cada 15 minutos y al reconectar WiFi, mostrándote las novedades antes de instalar.
             </p>
             <div className="flex flex-wrap gap-2">
@@ -782,7 +782,7 @@ export default function SettingsDrawer({
                   const r = await window.electronAPI?.checkForUpdates?.();
                   if (r && r.error) mostrarAviso(r.error);
                   else if (r && r.available) mostrarAviso(`Nueva versión v${r.version} encontrada. Abriendo novedades...`);
-                  else mostrarAviso(`Ya tienes la última versión instalada (v${r?.currentVersion || versionApp || '1.0.2'}).`);
+                  else mostrarAviso(`Ya tienes la última versión instalada (v${r?.currentVersion || versionApp || '1.0.3'}).`);
                 }}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-zinc-700 hover:bg-zinc-600 text-white text-xs font-semibold transition"
               >

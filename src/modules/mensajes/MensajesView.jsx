@@ -16,11 +16,99 @@ const mensajesSessionCache = {
   fuenteFiltro: '',
   abierto: null,
   parrafoActivoNumero: null,
+  busquedaMatch: null,
   visibleCount: PAGE_STEP,
   listScrollTop: 0,
   readerScrollTop: 0,
   lastExternalTargetKey: null,
 };
+
+function normalizeFold(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+export function extractSearchHighlightTerms(rawQuery = '', snippetText = '') {
+  const seen = new Set();
+  const terms = [];
+  const pushTerm = (word) => {
+    const clean = String(word || '').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').trim();
+    if (clean.length < 2) return;
+    const folded = normalizeFold(clean);
+    if (!folded || ['and', 'or', 'not', 'near'].includes(folded)) return;
+    if (seen.has(folded)) return;
+    seen.add(folded);
+    terms.push(folded);
+  };
+
+  // Extrae coincidencias exactas marcadas por SQLite FTS5 [[...]]
+  const snippetStr = String(snippetText || '');
+  const bracketRe = /\[\[([^\]]+)\]\]/g;
+  let m;
+  while ((m = bracketRe.exec(snippetStr)) !== null) {
+    String(m[1] || '').split(/\s+/).forEach(pushTerm);
+  }
+
+  // Extrae palabras de la consulta escrita por el operador
+  String(rawQuery || '')
+    .replace(/["*()+^-]/g, ' ')
+    .split(/\s+/)
+    .forEach(pushTerm);
+
+  return terms.sort((a, b) => b.length - a.length).slice(0, 8);
+}
+
+function buildAccentInsensitiveRegex(terms) {
+  if (!Array.isArray(terms) || terms.length === 0) return null;
+  const charMap = {
+    a: '[aáàäâ]',
+    e: '[eéèëê]',
+    i: '[iíìïî]',
+    o: '[oóòöô]',
+    u: '[uúùüû]',
+    n: '[nñ]',
+  };
+  const patterns = terms
+    .map((t) =>
+      normalizeFold(t)
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/[aeioun]/g, (ch) => charMap[ch] || ch)
+    )
+    .filter(Boolean);
+  if (!patterns.length) return null;
+  try {
+    return new RegExp(`(${patterns.join('|')})`, 'gi');
+  } catch {
+    return null;
+  }
+}
+
+// Resalta términos buscados dentro del párrafo abierto en el lector
+function HighlightedParagraphText({ text, terms }) {
+  const regex = useMemo(() => buildAccentInsensitiveRegex(terms), [terms]);
+  const raw = String(text || '');
+  if (!regex || !raw) return raw;
+  const parts = raw.split(regex);
+  if (parts.length <= 1) return raw;
+  return (
+    <>
+      {parts.map((part, idx) =>
+        idx % 2 === 1 ? (
+          <mark
+            key={idx}
+            className="bg-amber-400/35 text-amber-100 rounded px-1 py-0.5 font-semibold ring-1 ring-amber-300/40"
+          >
+            {part}
+          </mark>
+        ) : (
+          <span key={idx}>{part}</span>
+        )
+      )}
+    </>
+  );
+}
 
 // Renderiza un fragmento FTS5 donde los términos coincidentes vienen entre [[ y ]]
 function HighlightedSnippet({ text }) {
@@ -67,6 +155,7 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
   const startTeleprompter = useStore((s) => s.startTeleprompter);
   const toggleTeleprompterPlay = useStore((s) => s.toggleTeleprompterPlay);
   const setTeleprompterSpeed = useStore((s) => s.setTeleprompterSpeed);
+  const setTeleprompterFontScale = useStore((s) => s.setTeleprompterFontScale);
   const nudgeTeleprompter = useStore((s) => s.nudgeTeleprompter);
   const jumpTeleprompterToParagraph = useStore((s) => s.jumpTeleprompterToParagraph);
   const resetTeleprompterPosition = useStore((s) => s.resetTeleprompterPosition);
@@ -81,6 +170,7 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
   const [abierto, setAbierto] = useState(() => mensajesSessionCache.abierto); // { mensaje, parrafos }
   const [error, setError] = useState(null);
   const [parrafoActivoNumero, setParrafoActivoNumero] = useState(() => mensajesSessionCache.parrafoActivoNumero);
+  const [busquedaMatch, setBusquedaMatch] = useState(() => mensajesSessionCache.busquedaMatch);
   const [parrafoObjetivo, setParrafoObjetivo] = useState(null);
   const [parrafoIrA, setParrafoIrA] = useState('');
   const [cargando, setCargando] = useState(true);
@@ -100,7 +190,8 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
     mensajesSessionCache.fuenteFiltro = fuenteFiltro;
     mensajesSessionCache.abierto = abierto;
     mensajesSessionCache.parrafoActivoNumero = parrafoActivoNumero;
-  }, [termino, resultados, anio, fuenteFiltro, abierto, parrafoActivoNumero]);
+    mensajesSessionCache.busquedaMatch = busquedaMatch;
+  }, [termino, resultados, anio, fuenteFiltro, abierto, parrafoActivoNumero, busquedaMatch]);
 
   const cargarLista = useCallback(() => {
     if (!api) { setCargando(false); return; }
@@ -165,16 +256,40 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
     cargarLista();
   }, [cargarLista]);
 
-  const abrirMensaje = useCallback((mensajeId, parrafoNumero) => {
+  const abrirMensaje = useCallback((mensajeId, parrafoNumero = null, searchContext = null) => {
     if (!api) return;
+    const hasTargetParagraph = parrafoNumero != null && parrafoNumero !== '';
+    // Evita que la restauración de scroll de sesión sobrescriba el salto explícito al resultado FTS5
+    restoredReaderScrollRef.current = true;
+    mensajesSessionCache.readerScrollTop = 0;
+
     api.contenido(mensajeId)
       .then((d) => {
         if (d && !d.error) {
+          const terms = searchContext
+            ? extractSearchHighlightTerms(searchContext.query, searchContext.snippet)
+            : [];
           mensajesSessionCache.readerScrollTop = 0;
           setAbierto(d);
-          setParrafoActivoNumero(parrafoNumero != null ? String(parrafoNumero) : null);
-          setParrafoObjetivo(parrafoNumero != null ? parrafoNumero : null);
-          if (readerScrollRef.current) readerScrollRef.current.scrollTop = 0;
+          if (hasTargetParagraph) {
+            const targetNum = Number(parrafoNumero);
+            setBusquedaMatch({
+              mensajeId: d.mensaje?.id ?? mensajeId,
+              numero: targetNum,
+              terms,
+            });
+            setParrafoActivoNumero(String(parrafoNumero));
+            setParrafoObjetivo({
+              numero: targetNum,
+              terms,
+              seq: Date.now(),
+            });
+          } else {
+            setBusquedaMatch(terms.length ? { mensajeId: d.mensaje?.id ?? mensajeId, numero: null, terms } : null);
+            setParrafoActivoNumero(null);
+            setParrafoObjetivo(null);
+            if (readerScrollRef.current) readerScrollRef.current.scrollTop = 0;
+          }
         }
       })
       .catch(() => {});
@@ -187,7 +302,7 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
     if (targetKey === mensajesSessionCache.lastExternalTargetKey) return;
     mensajesSessionCache.lastExternalTargetKey = targetKey;
     if (externalTarget.mensajeId) {
-      abrirMensaje(externalTarget.mensajeId, externalTarget.numero);
+      abrirMensaje(externalTarget.mensajeId, externalTarget.numero, externalTarget.query ? { query: externalTarget.query } : null);
     } else if (externalTarget.query) {
       setAbierto(null);
       setTermino(String(externalTarget.query));
@@ -238,14 +353,14 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
     restoredListScrollRef.current = true;
   }, [cargando, listaVisible.length, resultados.length]);
 
-  // Restaura la posición de scroll del lector al volver a la pestaña Mensajes
+  // Restaura la posición de scroll del lector al volver a la pestaña Mensajes (sin pisar un salto pendiente)
   useLayoutEffect(() => {
-    if (restoredReaderScrollRef.current || !abierto) return;
+    if (restoredReaderScrollRef.current || !abierto || parrafoObjetivo != null) return;
     if (readerScrollRef.current && mensajesSessionCache.readerScrollTop > 0) {
       readerScrollRef.current.scrollTop = mensajesSessionCache.readerScrollTop;
     }
     restoredReaderScrollRef.current = true;
-  }, [abierto]);
+  }, [abierto, parrafoObjetivo]);
 
   const handleListScroll = useCallback((e) => {
     const el = e.currentTarget;
@@ -346,18 +461,63 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
     setParrafoIrA('');
   };
 
-  // Auto-scroll a la primera diapositiva del párrafo objetivo
+  // Auto-scroll exacto a la diapositiva/fragmento del párrafo objetivo devuelto por FTS5
   useEffect(() => {
-    if (abierto && parrafoObjetivo != null) {
-      const el = document.getElementById(`slide-${parrafoObjetivo}-0`);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        el.classList.add('ring-2', 'ring-yellow-400/50');
-        setTimeout(() => el.classList.remove('ring-2', 'ring-yellow-400/50'), 2000);
+    if (!abierto || !diapositivas.length || parrafoObjetivo == null) return undefined;
+    const targetNum = Number(
+      typeof parrafoObjetivo === 'object' ? parrafoObjetivo.numero : parrafoObjetivo
+    );
+    const terms =
+      typeof parrafoObjetivo === 'object' && Array.isArray(parrafoObjetivo.terms)
+        ? parrafoObjetivo.terms
+        : [];
+    const candidates = diapositivas.filter((s) => Number(s.numero) === targetNum);
+    let bestSlide = candidates[0] || null;
+    if (candidates.length > 1 && terms.length > 0) {
+      let bestScore = -1;
+      for (const cand of candidates) {
+        const foldedText = normalizeFold(cand.texto);
+        let score = 0;
+        for (const t of terms) {
+          if (foldedText.includes(t)) score += 2 + t.length * 0.1;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestSlide = cand;
+        }
       }
-      setParrafoObjetivo(null);
     }
-  }, [abierto, parrafoObjetivo]);
+
+    if (bestSlide) {
+      setParrafoActivoNumero(bestSlide.etiqueta);
+    }
+    setParrafoObjetivo(null);
+
+    if (!bestSlide) return undefined;
+    let raf1 = 0;
+    let raf2 = 0;
+    let timerId = 0;
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        const el = document.getElementById(`slide-${bestSlide.numero}-${bestSlide.fragIndex}`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.classList.add('ring-2', 'ring-amber-400/70', 'bg-amber-500/10');
+          timerId = window.setTimeout(() => {
+            el.classList.remove('ring-2', 'ring-amber-400/70', 'bg-amber-500/10');
+            if (readerScrollRef.current) {
+              mensajesSessionCache.readerScrollTop = readerScrollRef.current.scrollTop;
+            }
+          }, 2600);
+        }
+      });
+    });
+    return () => {
+      if (raf1) cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+      if (timerId) clearTimeout(timerId);
+    };
+  }, [abierto, diapositivas, parrafoObjetivo]);
 
   // Atajos de teclado: en Lectura Continua controlan Play/Pausa y desplazamiento manual; en modo normal avanzan diapositivas
   useEffect(() => {
@@ -543,9 +703,24 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
                 <div className="text-xs text-zinc-500 italic p-4">Sin resultados para «{termino}».</div>
               ) : (
                 resultados.map((r, i) => (
-                  <button key={`${r.tipo}-${i}`} onClick={() => abrirMensaje(r.tipo === 'mensaje_titulo' ? r.id : r.mensaje_id, r.tipo === 'parrafo' ? r.numero : null)} className="w-full text-left p-3 rounded-xl hover:bg-zinc-800 transition">
+                  <button
+                    key={`${r.tipo}-${i}`}
+                    onClick={() =>
+                      abrirMensaje(
+                        r.tipo === 'mensaje_titulo' ? r.id : r.mensaje_id,
+                        r.tipo === 'parrafo' ? r.numero : null,
+                        { query: termino, snippet: r.snippet || '' }
+                      )
+                    }
+                    className="w-full text-left p-3 rounded-xl hover:bg-zinc-800 transition"
+                  >
                     <div className="flex items-center gap-2">
                       {r.tipo === 'mensaje_titulo' && <span className="text-[9px] font-bold uppercase tracking-wide bg-blue-500/15 text-blue-300 rounded px-1.5 py-0.5 shrink-0">Título</span>}
+                      {r.tipo === 'parrafo' && r.numero != null && (
+                        <span className="text-[10px] font-mono font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 rounded px-1.5 py-0.5 shrink-0">
+                          ¶{r.numero}
+                        </span>
+                      )}
                       <span className="text-sm font-semibold text-white truncate">{r.titulo || '(sin título)'}</span>
                       {r.fuente && <span className="text-[9px] font-bold uppercase tracking-wide bg-zinc-700/60 text-zinc-300 rounded px-1.5 py-0.5 shrink-0">{r.fuente}</span>}
                       <span className="ml-auto text-xs text-zinc-400 shrink-0">{r.fecha}</span>
@@ -657,7 +832,7 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
                 </div>
               </div>
 
-              {/* Barra flotante de control de Lectura Continua (Play/Pausa, Velocidad e Intervención Manual) */}
+              {/* Barra flotante de control de Lectura Continua (Play/Pausa, Velocidad, Tamaño de Fuente e Intervención Manual) */}
               {isScrollModeForOpen && (
                 <div className="sticky top-0 z-20 p-2.5 rounded-xl bg-[#0b1519]/95 backdrop-blur-md border border-emerald-500/35 shadow-lg flex flex-wrap items-center gap-2 text-xs">
                   <button
@@ -692,7 +867,7 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
                       step={0.5}
                       value={teleprompter.speedVhPerSec || 4.5}
                       onChange={(e) => setTeleprompterSpeed(parseFloat(e.target.value))}
-                      className="w-24 accent-emerald-500 cursor-pointer"
+                      className="w-20 accent-emerald-500 cursor-pointer"
                       title="Ajustar velocidad de desplazamiento"
                     />
                     <button
@@ -703,16 +878,51 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
                     >
                       +
                     </button>
-                    <span className="font-mono text-[11px] text-emerald-300 w-9 text-right">
+                    <span className="font-mono text-[11px] text-emerald-300 w-8 text-right">
                       {((teleprompter.speedVhPerSec || 4.5) / 4.5).toFixed(1)}×
                     </span>
+                  </div>
+
+                  {/* Control dedicado de tamaño de letra en proyección (con persistencia local) */}
+                  <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-zinc-900/80 border border-white/10">
+                    <span className="text-[11px] text-zinc-400 mr-0.5">Letra</span>
+                    <button
+                      type="button"
+                      onClick={() => setTeleprompterFontScale((teleprompter.fontScale || 1) - 0.1)}
+                      disabled={(teleprompter.fontScale || 1) <= 0.75}
+                      className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-100 font-bold transition"
+                      title="Reducir tamaño de fuente en Lectura Continua"
+                    >
+                      A−
+                    </button>
+                    <select
+                      value={Number((teleprompter.fontScale || 1).toFixed(2))}
+                      onChange={(e) => setTeleprompterFontScale(parseFloat(e.target.value))}
+                      title="Seleccionar escala de fuente para lectura a distancia"
+                      className="bg-zinc-800/90 border border-white/10 rounded px-1.5 py-0.5 text-[11px] font-mono text-emerald-300 outline-none cursor-pointer"
+                    >
+                      {[0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6].map((val) => (
+                        <option key={val} value={val}>
+                          {Math.round(val * 100)}%
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setTeleprompterFontScale((teleprompter.fontScale || 1) + 0.1)}
+                      disabled={(teleprompter.fontScale || 1) >= 1.65}
+                      className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-100 font-bold transition"
+                      title="Aumentar tamaño de fuente en Lectura Continua"
+                    >
+                      A+
+                    </button>
                   </div>
 
                   <div className="inline-flex items-center gap-1">
                     <button
                       type="button"
                       onClick={() => nudgeTeleprompter(-12)}
-                      title="Subir manualmente (Flecha Arriba)"
+                      title="Subir manualmente con pausa suave (Flecha Arriba)"
                       className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold transition"
                     >
                       <ChevronUp size={13} /> Subir
@@ -720,7 +930,7 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
                     <button
                       type="button"
                       onClick={() => nudgeTeleprompter(12)}
-                      title="Bajar manualmente (Flecha Abajo)"
+                      title="Bajar manualmente con pausa suave (Flecha Abajo)"
                       className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold transition"
                     >
                       <ChevronDown size={13} /> Bajar
@@ -747,14 +957,33 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
               )}
               {diapositivas.map((s) => {
                 const esActivo = parrafoActivoNumero === s.etiqueta;
+                const esCoincidenciaBusqueda = Boolean(
+                  busquedaMatch &&
+                  busquedaMatch.mensajeId === abierto.mensaje?.id &&
+                  Array.isArray(busquedaMatch.terms) &&
+                  busquedaMatch.terms.length > 0 &&
+                  (busquedaMatch.numero == null || Number(s.numero) === Number(busquedaMatch.numero))
+                );
                 return (
                   <div
                     key={`${s.numero}-${s.fragIndex}`}
                     id={`slide-${s.numero}-${s.fragIndex}`}
-                    className={`flex gap-3 items-start p-2 rounded-xl border transition-colors ${esActivo ? 'border-blue-500 bg-blue-600/10' : 'border-transparent'}`}
+                    className={`flex gap-3 items-start p-2 rounded-xl border transition-colors ${
+                      esActivo
+                        ? 'border-blue-500 bg-blue-600/10'
+                        : esCoincidenciaBusqueda
+                        ? 'border-amber-500/40 bg-amber-500/5'
+                        : 'border-transparent'
+                    }`}
                   >
                     <span className="text-xs text-zinc-500 font-bold pt-1 w-8 text-right shrink-0">{s.etiqueta}</span>
-                    <p className="flex-1 text-sm leading-relaxed text-zinc-200">{s.texto}</p>
+                    <p className="flex-1 text-sm leading-relaxed text-zinc-200">
+                      {esCoincidenciaBusqueda ? (
+                        <HighlightedParagraphText text={s.texto} terms={busquedaMatch.terms} />
+                      ) : (
+                        s.texto
+                      )}
+                    </p>
                     <button
                       onClick={() => agregarAListaCulto({ tipo: 'mensaje', titulo: abierto.mensaje?.titulo || '(sin título)', subtitulo: `Párr. ${s.etiqueta}`, data: { texto: s.texto, tituloProyectado: `${abierto.mensaje?.codigo || ''} ${abierto.mensaje?.titulo || ''} (Párr. ${s.etiqueta})`.trim() } })}
                       className="shrink-0 p-1.5 rounded-lg text-zinc-500 hover:text-blue-400 hover:bg-zinc-800 transition"

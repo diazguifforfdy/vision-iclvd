@@ -1,11 +1,24 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Calendar, Clock, Plus, Trash2, ChevronUp, ChevronDown, Play, Pause, RotateCcw,
-  Music, Users, Wifi, FileText, GripVertical,
+  Calendar, Clock, Plus, Trash2, ChevronUp, ChevronDown, ChevronLeft, ChevronRight,
+  Play, Pause, RotateCcw, Music, Users, Wifi, FileText, GripVertical, Copy, Download, Save, X, Check,
 } from 'lucide-react';
 import { useStore } from '../../store';
-import { tipoLabelLista, tipoBadgeClassLista, extraerEstrofasDetalladas } from '../../utils/songUtils';
+import { tipoLabelLista, tipoBadgeClassLista, extraerEstrofasDetalladas, normalizarBusqueda } from '../../utils/songUtils';
 import { parseChordLine, transposeKey, shortSectionCode, hasChords } from '../../utils/chords';
+import {
+  WEEKDAY_SHORT_MONDAY_FIRST,
+  formatLocalDateISO,
+  formatLongDateEs,
+  buildMonthGrid,
+  loadServiceCalendar,
+  upsertCalendarDay,
+  deleteCalendarDay,
+  buildDayFromActiveService,
+  cloneCalendarDay,
+  convertDayToServiceItems,
+  normalizeCalendarDay,
+} from '../../utils/serviceCalendar';
 
 function addMinutes(hhmm, deltaMin) {
   const [hStr, mStr] = String(hhmm || '19:00').split(':');
@@ -28,11 +41,14 @@ export default function PlanServicioView({
   onOpenRemoteSettings,
   onOpenSummary,
   remoteActive = false,
+  allSongs = [],
+  onNotify,
 }) {
   const {
-    listaCulto, planServicio, setPlanServicio,
+    listaCulto, planServicio, setPlanServicio, bitacoraCulto,
     agregarAListaCulto, actualizarItemListaCulto, quitarDeListaCulto, moverItemListaCulto,
-    reordenarListaCulto, stageTimer, setStageTimer, textoConAcordes, texto, titulo, tonoActual, enviarTexto,
+    reordenarListaCulto, reemplazarListaCulto,
+    stageTimer, setStageTimer, textoConAcordes, texto, titulo, tonoActual, enviarTexto,
   } = useStore();
 
   const [nuevoSegmento, setNuevoSegmento] = useState('');
@@ -43,6 +59,250 @@ export default function PlanServicioView({
   const [displayRemaining, setDisplayRemaining] = useState(stageTimer.remainingSec);
   const [dragIndex, setDragIndex] = useState(null);
   const [dropIndex, setDropIndex] = useState(null);
+
+  // Estado del Calendario Visual de Cultos (colapsado por defecto para no saturar la pantalla)
+  const todayISO = useMemo(() => formatLocalDateISO(), []);
+  const [showCalendar, setShowCalendar] = useState(false);
+  const [calendarMap, setCalendarMap] = useState(() => loadServiceCalendar());
+  const [viewYear, setViewYear] = useState(() => new Date().getFullYear());
+  const [viewMonth, setViewMonth] = useState(() => new Date().getMonth());
+  const [selectedDayModal, setSelectedDayModal] = useState(null); // borrador editable del día abierto
+  const [newDayActTitle, setNewDayActTitle] = useState('');
+  const [newDayActDur, setNewDayActDur] = useState(10);
+  const [newDayActResp, setNewDayActResp] = useState('');
+  const [newDaySongQuery, setNewDaySongQuery] = useState('');
+  const [newDaySongTone, setNewDaySongTone] = useState('');
+  const [cloneTargetDate, setCloneTargetDate] = useState('');
+  const [calFeedback, setCalFeedback] = useState('');
+
+  const flashCalFeedback = (msg) => {
+    setCalFeedback(msg);
+    onNotify?.(msg);
+    setTimeout(() => setCalFeedback(''), 2600);
+  };
+
+  // Sincroniza discretamente las alabanzas proyectadas hoy hacia la entrada del día actual
+  const todayProjectedSongsCount = useMemo(
+    () => (bitacoraCulto?.eventos || []).filter((e) => e?.categoria === 'alabanza').length,
+    [bitacoraCulto?.eventos]
+  );
+
+  useEffect(() => {
+    if (todayProjectedSongsCount === 0 && listaCulto.length === 0) return;
+    setCalendarMap((prev) => {
+      const synced = buildDayFromActiveService({
+        dateISO: todayISO,
+        planServicio,
+        listaCulto,
+        bitacoraCulto,
+        existingDay: prev[todayISO] || null,
+      });
+      return upsertCalendarDay(prev, todayISO, synced);
+    });
+  }, [todayProjectedSongsCount]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const monthGrid = useMemo(
+    () => buildMonthGrid(viewYear, viewMonth, todayISO),
+    [viewYear, viewMonth, todayISO]
+  );
+
+  const monthServicesCount = useMemo(
+    () =>
+      monthGrid.cells.filter(
+        (c) =>
+          c.inCurrentMonth &&
+          calendarMap[c.dateISO] &&
+          ((calendarMap[c.dateISO].alabanzas?.length || 0) > 0 ||
+            (calendarMap[c.dateISO].actividades?.length || 0) > 0 ||
+            calendarMap[c.dateISO].predicador ||
+            calendarMap[c.dateISO].notas)
+      ).length,
+    [monthGrid.cells, calendarMap]
+  );
+
+  const goPrevMonth = () => {
+    if (viewMonth === 0) {
+      setViewMonth(11);
+      setViewYear((y) => y - 1);
+    } else {
+      setViewMonth((m) => m - 1);
+    }
+  };
+
+  const goNextMonth = () => {
+    if (viewMonth === 11) {
+      setViewMonth(0);
+      setViewYear((y) => y + 1);
+    } else {
+      setViewMonth((m) => m + 1);
+    }
+  };
+
+  const goTodayMonth = () => {
+    const now = new Date();
+    setViewYear(now.getFullYear());
+    setViewMonth(now.getMonth());
+  };
+
+  const openCalendarDay = (dateISO) => {
+    const existing = calendarMap[dateISO];
+    let draft;
+    if (existing) {
+      draft = normalizeCalendarDay(dateISO, existing);
+    } else if (dateISO === todayISO && (listaCulto.length > 0 || todayProjectedSongsCount > 0)) {
+      draft = buildDayFromActiveService({
+        dateISO,
+        planServicio,
+        listaCulto,
+        bitacoraCulto,
+      });
+    } else {
+      draft = normalizeCalendarDay(dateISO, {
+        horaInicio: planServicio?.horaInicio || '19:00',
+        tipoCulto: 'Culto General',
+      });
+    }
+    setSelectedDayModal(draft);
+    setNewDayActTitle('');
+    setNewDayActResp('');
+    setNewDaySongQuery('');
+    setNewDaySongTone('');
+    setCloneTargetDate('');
+  };
+
+  const guardarServicioActualEnHoy = () => {
+    const built = buildDayFromActiveService({
+      dateISO: todayISO,
+      planServicio,
+      listaCulto,
+      bitacoraCulto,
+      existingDay: calendarMap[todayISO] || null,
+    });
+    const nextMap = upsertCalendarDay(calendarMap, todayISO, built);
+    setCalendarMap(nextMap);
+    flashCalFeedback(`📅 Culto de hoy guardado en el calendario (${built.alabanzas.length} alabanzas)`);
+  };
+
+  const matchingCatalogSongs = useMemo(() => {
+    const q = normalizarBusqueda(newDaySongQuery);
+    if (!q || q.length < 2) return [];
+    return (allSongs || [])
+      .filter((s) => normalizarBusqueda(s.titulo || s.ti || '').includes(q))
+      .slice(0, 6);
+  }, [allSongs, newDaySongQuery]);
+
+  const addActivityToDraftDay = () => {
+    if (!selectedDayModal) return;
+    const t = newDayActTitle.trim();
+    if (!t) return;
+    setSelectedDayModal((prev) => ({
+      ...prev,
+      actividades: [
+        ...(prev.actividades || []),
+        {
+          id: `act-${Date.now()}`,
+          tipo: 'evento',
+          titulo: t,
+          subtitulo: newDayActResp.trim() || 'Segmento del servicio',
+          duracionMin: Math.max(1, Number(newDayActDur) || 10),
+          responsable: newDayActResp.trim(),
+          notas: '',
+        },
+      ],
+    }));
+    setNewDayActTitle('');
+    setNewDayActResp('');
+  };
+
+  const addSongToDraftDay = (catalogSong = null) => {
+    if (!selectedDayModal) return;
+    const title = catalogSong ? (catalogSong.titulo || catalogSong.ti || '').trim() : newDaySongQuery.trim();
+    if (!title) return;
+    setSelectedDayModal((prev) => ({
+      ...prev,
+      alabanzas: [
+        ...(prev.alabanzas || []),
+        {
+          id: `sng-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          songId: catalogSong?.id ?? null,
+          titulo: title,
+          autor: catalogSong?.autor || '',
+          tono: catalogSong?.tono || newDaySongTone.trim() || '',
+          notas: '',
+          cantadaEnVivo: false,
+        },
+      ],
+    }));
+    setNewDaySongQuery('');
+    setNewDaySongTone('');
+  };
+
+  const saveDraftDay = () => {
+    if (!selectedDayModal) return;
+    const nextMap = upsertCalendarDay(calendarMap, selectedDayModal.fecha, selectedDayModal);
+    setCalendarMap(nextMap);
+    flashCalFeedback(`✓ Guardado culto del ${selectedDayModal.fecha}`);
+  };
+
+  const removeSelectedDay = () => {
+    if (!selectedDayModal) return;
+    const nextMap = deleteCalendarDay(calendarMap, selectedDayModal.fecha);
+    setCalendarMap(nextMap);
+    setSelectedDayModal(null);
+    flashCalFeedback('Registro de fecha eliminado del calendario');
+  };
+
+  const syncActiveServiceIntoDraftDay = () => {
+    if (!selectedDayModal) return;
+    const merged = buildDayFromActiveService({
+      dateISO: selectedDayModal.fecha,
+      planServicio,
+      listaCulto,
+      bitacoraCulto: selectedDayModal.fecha === todayISO ? bitacoraCulto : null,
+      existingDay: selectedDayModal,
+    });
+    setSelectedDayModal(merged);
+    const nextMap = upsertCalendarDay(calendarMap, merged.fecha, merged);
+    setCalendarMap(nextMap);
+    flashCalFeedback('✓ Sincronizado con el Plan y Lista de Culto actual');
+  };
+
+  const loadDraftDayIntoCurrentService = ({ songsOnly = false } = {}) => {
+    if (!selectedDayModal) return;
+    const nextMap = upsertCalendarDay(calendarMap, selectedDayModal.fecha, selectedDayModal);
+    setCalendarMap(nextMap);
+    const { planPatch, items } = convertDayToServiceItems(selectedDayModal, allSongs, { songsOnly });
+    if (songsOnly) {
+      if (items.length === 0) {
+        flashCalFeedback('Esta fecha aún no tiene alabanzas asignadas.');
+        return;
+      }
+      items.forEach((it) => agregarAListaCulto(it));
+      flashCalFeedback(`🎵 ${items.length} alabanzas cargadas en la Lista de Culto actual`);
+    } else {
+      setPlanServicio(planPatch);
+      reemplazarListaCulto(items);
+      flashCalFeedback(`📋 Plan y ${selectedDayModal.alabanzas.length} alabanzas cargados en el servicio actual`);
+    }
+    setSelectedDayModal(null);
+  };
+
+  const handleCloneDraftToTargetDate = (mode = 'todo') => {
+    if (!selectedDayModal || !cloneTargetDate) return;
+    const savedSource = upsertCalendarDay(calendarMap, selectedDayModal.fecha, selectedDayModal);
+    const nextMap = cloneCalendarDay(savedSource, selectedDayModal.fecha, cloneTargetDate, { mode });
+    setCalendarMap(nextMap);
+    const targetParts = cloneTargetDate.split('-');
+    if (targetParts.length === 3) {
+      setViewYear(Number(targetParts[0]));
+      setViewMonth(Number(targetParts[1]) - 1);
+    }
+    flashCalFeedback(
+      mode === 'alabanzas'
+        ? `🎵 Alabanzas clonadas a ${cloneTargetDate}`
+        : `📅 Plan y alabanzas clonados a ${cloneTargetDate}`
+    );
+  };
 
   // Actualiza visualización del temporizador cada segundo cuando corre
   useEffect(() => {
@@ -120,8 +380,8 @@ export default function PlanServicioView({
   const shownKey = tonoActual || cancionSeleccionada?.tono || '';
 
   return (
-    <div className="flex-1 flex overflow-hidden min-w-0">
-      {/* COLUMNA IZQUIERDA: PLAN DE SERVICIO / CRONOGRAMA */}
+    <div className="flex-1 flex overflow-hidden min-w-0 relative">
+      {/* COLUMNA IZQUIERDA: PLAN DE SERVICIO / CRONOGRAMA + CALENDARIO MENSUAL */}
       <div className="flex-1 min-w-0 overflow-y-auto p-6 custom-scrollbar space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 bg-white/[0.025] border border-white/[0.08] rounded-2xl p-4">
           <div className="flex items-center gap-3 flex-wrap">
@@ -154,13 +414,39 @@ export default function PlanServicioView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCalendar((v) => !v)}
+              title="Abrir o cerrar el Calendario Mensual de Cultos y Alabanzas"
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
+                showCalendar
+                  ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
+                  : 'bg-zinc-900/90 hover:bg-zinc-800 border-white/10 text-zinc-200'
+              }`}
+            >
+              <Calendar size={14} className="text-sky-400" />
+              <span>Calendario de Cultos</span>
+              {monthServicesCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-sky-500/25 text-sky-200 text-[10px] font-mono">
+                  {monthServicesCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={guardarServicioActualEnHoy}
+              title="Guardar el plan actual y las alabanzas proyectadas hoy en el calendario"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border bg-zinc-900/80 hover:bg-zinc-800 border-white/10 text-emerald-300 transition"
+            >
+              <Save size={13} /> Guardar Hoy
+            </button>
             {onOpenSummary && (
               <button
                 type="button"
                 onClick={onOpenSummary}
                 className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border bg-emerald-600/20 hover:bg-emerald-600/30 border-emerald-500/40 text-emerald-200 transition"
               >
-                <FileText size={14} /> Resumen del Culto (PDF)
+                <FileText size={14} /> Resumen (PDF)
               </button>
             )}
             <button
@@ -173,10 +459,132 @@ export default function PlanServicioView({
               }`}
             >
               <Wifi size={14} />
-              {remoteActive ? 'Sincronizado con Móviles / Pastor' : 'Compartir al Equipo / Pastor (QR)'}
+              {remoteActive ? 'Sincronizado WiFi' : 'Compartir (QR)'}
             </button>
           </div>
         </div>
+
+        {/* VISTA DESPLEGABLE LIMPIA: CALENDARIO VISUAL MENSUAL DE CULTOS */}
+        {showCalendar && (
+          <div className="bg-[#0b111a]/95 border border-sky-500/25 rounded-2xl p-4 space-y-3 shadow-xl">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-sky-300">
+                  📅 {monthGrid.monthLabel}
+                </span>
+                <span className="text-[11px] text-zinc-400">
+                  · Clic en cualquier día para ver, editar o reutilizar cultos y alabanzas
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {calFeedback && (
+                  <span className="text-[11px] text-emerald-300 font-semibold mr-2">{calFeedback}</span>
+                )}
+                <button
+                  type="button"
+                  onClick={goPrevMonth}
+                  className="p-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-700 border border-white/10 text-zinc-200 transition"
+                  title="Mes anterior"
+                >
+                  <ChevronLeft size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={goTodayMonth}
+                  className="px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-200 text-xs font-bold transition"
+                >
+                  Hoy
+                </button>
+                <button
+                  type="button"
+                  onClick={goNextMonth}
+                  className="p-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-700 border border-white/10 text-zinc-200 transition"
+                  title="Mes siguiente"
+                >
+                  <ChevronRight size={15} />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1.5">
+              {WEEKDAY_SHORT_MONDAY_FIRST.map((wd) => (
+                <div
+                  key={wd}
+                  className="text-center text-[10px] font-extrabold uppercase tracking-widest text-zinc-500 py-1"
+                >
+                  {wd}
+                </div>
+              ))}
+
+              {monthGrid.cells.map((cell) => {
+                const entry = calendarMap[cell.dateISO];
+                const songsCount = entry?.alabanzas?.length || 0;
+                const actsCount = entry?.actividades?.length || 0;
+                const hasContent = Boolean(
+                  entry && (songsCount > 0 || actsCount > 0 || entry.predicador || entry.notas)
+                );
+                return (
+                  <button
+                    key={cell.dateISO}
+                    type="button"
+                    onClick={() => openCalendarDay(cell.dateISO)}
+                    className={`min-h-[68px] p-2 rounded-xl border text-left flex flex-col justify-between transition ${
+                      cell.isToday
+                        ? 'bg-emerald-500/12 border-emerald-400/50 hover:border-emerald-300'
+                        : hasContent
+                        ? 'bg-sky-500/10 border-sky-500/30 hover:border-sky-400/60'
+                        : cell.inCurrentMonth
+                        ? 'bg-zinc-900/65 border-white/[0.06] hover:bg-zinc-800/70 hover:border-white/15'
+                        : 'bg-zinc-950/40 border-white/[0.03] opacity-45 hover:opacity-80'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={`text-xs font-bold ${
+                          cell.isToday
+                            ? 'text-emerald-300'
+                            : cell.inCurrentMonth
+                            ? 'text-zinc-200'
+                            : 'text-zinc-500'
+                        }`}
+                      >
+                        {cell.dayNumber}
+                      </span>
+                      {cell.isToday && (
+                        <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300">
+                          Hoy
+                        </span>
+                      )}
+                    </div>
+
+                    {hasContent ? (
+                      <div className="mt-1 space-y-0.5 min-w-0">
+                        <div className="text-[10px] font-semibold text-zinc-100 truncate">
+                          {entry.horaInicio ? `${entry.horaInicio} · ` : ''}
+                          {entry.tipoCulto || 'Culto'}
+                        </div>
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {songsCount > 0 && (
+                            <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-200">
+                              🎵 {songsCount}
+                            </span>
+                          )}
+                          {actsCount > 0 && (
+                            <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-sky-500/20 text-sky-200">
+                              📋 {actsCount}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-[9px] text-zinc-600 mt-1">+ Programar</div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Añadir segmento al cronograma (Bienvenida, Oración, Ofrenda, Predicación...) */}
         <div className="bg-white/[0.025] border border-white/[0.08] rounded-2xl p-4 space-y-3">
@@ -462,6 +870,433 @@ export default function PlanServicioView({
           </div>
         </div>
       </aside>
+
+      {/* VENTANA / PANEL DE DETALLE DEL DÍA EN EL CALENDARIO DE CULTOS */}
+      {selectedDayModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setSelectedDayModal(null)}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[90vh] bg-[#0b1018] border border-white/12 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Cabecera del día */}
+            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3 bg-zinc-950/70">
+              <div className="min-w-0">
+                <div className="text-[11px] font-extrabold uppercase tracking-widest text-sky-400">
+                  Programación e Historial del Culto · {selectedDayModal.fecha}
+                </div>
+                <h2 className="text-lg font-bold text-white capitalize truncate">
+                  {formatLongDateEs(selectedDayModal.fecha)}
+                </h2>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={syncActiveServiceIntoDraftDay}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-white/10 text-xs font-bold text-emerald-300 transition"
+                  title="Traer los datos, actividades y alabanzas del servicio actual de cabina a esta fecha"
+                >
+                  <RotateCcw size={13} /> Traer servicio actual
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDayModal(null)}
+                  className="p-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 transition"
+                  title="Cerrar ventana"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            {/* Cuerpo scrollable */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-5 custom-scrollbar">
+              {/* Fila 1: Hora, Tipo de Culto, Predicador y Notas */}
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 bg-white/[0.025] border border-white/[0.08] rounded-xl p-3.5">
+                <label className="md:col-span-2 flex flex-col gap-1 text-xs text-zinc-400">
+                  <span className="font-bold text-zinc-300">Hora</span>
+                  <input
+                    type="time"
+                    value={selectedDayModal.horaInicio || '19:00'}
+                    onChange={(e) => setSelectedDayModal((p) => ({ ...p, horaInicio: e.target.value }))}
+                    className="bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-sky-500"
+                  />
+                </label>
+
+                <div className="md:col-span-5 flex flex-col gap-1 text-xs text-zinc-400">
+                  <span className="font-bold text-zinc-300">Tipo de Culto / Servicio</span>
+                  <input
+                    value={selectedDayModal.tipoCulto || ''}
+                    onChange={(e) => setSelectedDayModal((p) => ({ ...p, tipoCulto: e.target.value }))}
+                    placeholder="Ej. Culto Dominical, Servicio de Oración..."
+                    className="bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-sky-500"
+                  />
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {['Culto Dominical', 'Culto de Oración', 'Culto de Jóvenes', 'Servicio Especial'].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setSelectedDayModal((p) => ({ ...p, tipoCulto: preset }))}
+                        className="px-2 py-0.5 rounded-full bg-zinc-800/80 hover:bg-zinc-700 text-[10px] text-zinc-300 transition"
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="md:col-span-5 flex flex-col gap-1 text-xs text-zinc-400">
+                  <span className="font-bold text-zinc-300">Predicador / Notas del Servicio</span>
+                  <input
+                    value={selectedDayModal.predicador || ''}
+                    onChange={(e) => setSelectedDayModal((p) => ({ ...p, predicador: e.target.value }))}
+                    placeholder="Predicador o responsable principal..."
+                    className="bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-sky-500"
+                  />
+                  <input
+                    value={selectedDayModal.notas || ''}
+                    onChange={(e) => setSelectedDayModal((p) => ({ ...p, notas: e.target.value }))}
+                    placeholder="Tema o notas adicionales..."
+                    className="bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-zinc-300 outline-none focus:border-sky-500"
+                  />
+                </label>
+              </div>
+
+              {/* Fila 2: 2 Columnas -> Alabanzas Cantadas / Asignadas + Actividades / Segmentos */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Columna Alabanzas */}
+                <div className="bg-white/[0.025] border border-amber-500/20 rounded-xl p-3.5 space-y-3 flex flex-col">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                      <Music size={14} /> Alabanzas Cantadas o Asignadas ({selectedDayModal.alabanzas?.length || 0})
+                    </span>
+                  </div>
+
+                  {/* Buscador / alta manual de alabanza */}
+                  <div className="space-y-1.5 relative">
+                    <div className="flex gap-1.5">
+                      <input
+                        value={newDaySongQuery}
+                        onChange={(e) => setNewDaySongQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            addSongToDraftDay(matchingCatalogSongs[0] || null);
+                          }
+                        }}
+                        placeholder="Buscar en himnario o escribir título..."
+                        className="flex-1 min-w-0 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-amber-500"
+                      />
+                      <input
+                        value={newDaySongTone}
+                        onChange={(e) => setNewDaySongTone(e.target.value)}
+                        placeholder="Tono"
+                        className="w-14 bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-amber-200 outline-none focus:border-amber-500 text-center"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => addSongToDraftDay(null)}
+                        className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shrink-0"
+                        title="Añadir alabanza a esta fecha"
+                      >
+                        <Plus size={14} />
+                      </button>
+                    </div>
+
+                    {matchingCatalogSongs.length > 0 && (
+                      <div className="bg-zinc-950 border border-amber-500/35 rounded-xl p-1.5 space-y-1 max-h-40 overflow-y-auto shadow-xl">
+                        {matchingCatalogSongs.map((s) => (
+                          <button
+                            key={s.id || s.titulo}
+                            type="button"
+                            onClick={() => addSongToDraftDay(s)}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-amber-500/15 flex items-center justify-between gap-2 text-xs transition"
+                          >
+                            <span className="font-semibold text-zinc-100 truncate">{s.titulo || s.ti}</span>
+                            <span className="text-[10px] text-amber-300 shrink-0">
+                              {s.tono ? `Tono ${s.tono}` : '+ Asignar'}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Listado editable de alabanzas */}
+                  <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1 custom-scrollbar">
+                    {(selectedDayModal.alabanzas || []).length === 0 ? (
+                      <div className="text-xs text-zinc-500 italic py-6 text-center">
+                        Sin alabanzas registradas para este día.
+                      </div>
+                    ) : (
+                      selectedDayModal.alabanzas.map((songItem, idx) => (
+                        <div
+                          key={songItem.id || idx}
+                          className="flex items-center gap-2 p-2 rounded-lg bg-zinc-950/80 border border-white/[0.06]"
+                        >
+                          <span className="text-[11px] font-mono text-amber-400 w-5 text-center shrink-0">
+                            {idx + 1}.
+                          </span>
+                          <div className="flex-1 min-w-0">
+                            <input
+                              value={songItem.titulo}
+                              onChange={(e) =>
+                                setSelectedDayModal((p) => ({
+                                  ...p,
+                                  alabanzas: p.alabanzas.map((it, i) =>
+                                    i === idx ? { ...it, titulo: e.target.value } : it
+                                  ),
+                                }))
+                              }
+                              className="w-full bg-transparent text-xs font-semibold text-white outline-none focus:border-b focus:border-amber-500"
+                            />
+                            <div className="flex items-center gap-2 mt-0.5">
+                              <input
+                                value={songItem.tono || ''}
+                                onChange={(e) =>
+                                  setSelectedDayModal((p) => ({
+                                    ...p,
+                                    alabanzas: p.alabanzas.map((it, i) =>
+                                      i === idx ? { ...it, tono: e.target.value } : it
+                                    ),
+                                  }))
+                                }
+                                placeholder="Tono..."
+                                className="w-16 bg-zinc-900/90 border border-zinc-800 rounded px-1.5 py-0.2 text-[10px] text-amber-200 outline-none"
+                              />
+                              {songItem.cantadaEnVivo && (
+                                <span className="text-[9px] font-bold uppercase px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300">
+                                  Cantada
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedDayModal((p) => ({
+                                ...p,
+                                alabanzas: p.alabanzas.filter((_, i) => i !== idx),
+                              }))
+                            }
+                            className="p-1 rounded text-zinc-500 hover:text-red-400 transition shrink-0"
+                            title="Quitar alabanza"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                {/* Columna Actividades / Segmentos */}
+                <div className="bg-white/[0.025] border border-sky-500/20 rounded-xl p-3.5 space-y-3 flex flex-col">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+                      <Clock size={14} /> Actividades / Segmentos ({selectedDayModal.actividades?.length || 0})
+                    </span>
+                  </div>
+
+                  <div className="flex gap-1.5">
+                    <input
+                      value={newDayActTitle}
+                      onChange={(e) => setNewDayActTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          addActivityToDraftDay();
+                        }
+                      }}
+                      placeholder="Ej. Oración, Lectura, Predicación..."
+                      className="flex-1 min-w-0 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-sky-500"
+                    />
+                    <input
+                      value={newDayActResp}
+                      onChange={(e) => setNewDayActResp(e.target.value)}
+                      placeholder="Resp."
+                      className="w-24 bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs text-zinc-200 outline-none focus:border-sky-500"
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      max={180}
+                      value={newDayActDur}
+                      onChange={(e) => setNewDayActDur(Number(e.target.value))}
+                      className="w-14 bg-zinc-950 border border-zinc-800 rounded-lg px-1.5 py-1.5 text-xs text-zinc-200 text-center outline-none"
+                      title="Duración en minutos"
+                    />
+                    <button
+                      type="button"
+                      onClick={addActivityToDraftDay}
+                      className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shrink-0"
+                      title="Añadir actividad"
+                    >
+                      <Plus size={14} />
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1 custom-scrollbar">
+                    {(selectedDayModal.actividades || []).length === 0 ? (
+                      <div className="text-xs text-zinc-500 italic py-6 text-center">
+                        Sin segmentos programados para este día.
+                      </div>
+                    ) : (
+                      selectedDayModal.actividades.map((act, idx) => (
+                        <div
+                          key={act.id || idx}
+                          className="flex items-center gap-2 p-2 rounded-lg bg-zinc-950/80 border border-white/[0.06]"
+                        >
+                          <div className="flex-1 min-w-0">
+                            <input
+                              value={act.titulo}
+                              onChange={(e) =>
+                                setSelectedDayModal((p) => ({
+                                  ...p,
+                                  actividades: p.actividades.map((it, i) =>
+                                    i === idx ? { ...it, titulo: e.target.value } : it
+                                  ),
+                                }))
+                              }
+                              className="w-full bg-transparent text-xs font-semibold text-white outline-none focus:border-b focus:border-sky-500"
+                            />
+                            <div className="flex items-center gap-2 mt-0.5 text-[10px] text-zinc-400">
+                              <input
+                                type="number"
+                                min={1}
+                                max={180}
+                                value={act.duracionMin || 10}
+                                onChange={(e) =>
+                                  setSelectedDayModal((p) => ({
+                                    ...p,
+                                    actividades: p.actividades.map((it, i) =>
+                                      i === idx ? { ...it, duracionMin: Math.max(1, Number(e.target.value) || 1) } : it
+                                    ),
+                                  }))
+                                }
+                                className="w-12 bg-zinc-900 border border-zinc-800 rounded px-1 py-0.2 text-zinc-200"
+                              />
+                              <span>min</span>
+                              <input
+                                value={act.responsable || ''}
+                                onChange={(e) =>
+                                  setSelectedDayModal((p) => ({
+                                    ...p,
+                                    actividades: p.actividades.map((it, i) =>
+                                      i === idx ? { ...it, responsable: e.target.value } : it
+                                    ),
+                                  }))
+                                }
+                                placeholder="Responsable..."
+                                className="flex-1 bg-zinc-900 border border-zinc-800 rounded px-1.5 py-0.2 text-emerald-200 outline-none"
+                              />
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedDayModal((p) => ({
+                                ...p,
+                                actividades: p.actividades.filter((_, i) => i !== idx),
+                              }))
+                            }
+                            className="p-1 rounded text-zinc-500 hover:text-red-400 transition shrink-0"
+                            title="Quitar actividad"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Fila 3: Reutilizar / Clonar a otra fecha */}
+              <div className="bg-zinc-950/90 border border-white/10 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-zinc-300 flex items-center gap-1.5">
+                    <Copy size={13} className="text-sky-400" /> Clonar a otra fecha:
+                  </span>
+                  <input
+                    type="date"
+                    value={cloneTargetDate}
+                    onChange={(e) => setCloneTargetDate(e.target.value)}
+                    className="bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs text-white outline-none focus:border-sky-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={!cloneTargetDate}
+                    onClick={() => handleCloneDraftToTargetDate('todo')}
+                    className="px-2.5 py-1.5 rounded-lg bg-sky-600/25 hover:bg-sky-600/40 disabled:opacity-40 border border-sky-500/40 text-sky-200 font-bold transition"
+                  >
+                    Clonar Plan + Alabanzas
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!cloneTargetDate}
+                    onClick={() => handleCloneDraftToTargetDate('alabanzas')}
+                    className="px-2.5 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/35 disabled:opacity-40 border border-amber-500/40 text-amber-200 font-bold transition"
+                  >
+                    Clonar solo Alabanzas
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => loadDraftDayIntoCurrentService({ songsOnly: true })}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 font-bold transition"
+                    title="Agregar únicamente las alabanzas de esta fecha a la Lista de Culto actual"
+                  >
+                    <Download size={13} /> Usar Alabanzas Hoy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => loadDraftDayIntoCurrentService({ songsOnly: false })}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/45 text-emerald-200 font-bold transition"
+                    title="Cargar este plan completo y sus alabanzas en el servicio activo de cabina"
+                  >
+                    <Download size={13} /> Cargar Plan Completo Hoy
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Pie de modal: Eliminar / Guardar */}
+            <div className="px-5 py-3.5 border-t border-white/10 bg-zinc-950/80 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={removeSelectedDay}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 text-xs font-bold transition"
+              >
+                <Trash2 size={13} /> Limpiar fecha
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedDayModal(null)}
+                  className="px-3.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold transition"
+                >
+                  Cerrar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    saveDraftDay();
+                    setSelectedDayModal(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-lg"
+                >
+                  <Check size={14} /> Guardar en Calendario
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

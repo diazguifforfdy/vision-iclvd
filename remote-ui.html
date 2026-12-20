@@ -246,6 +246,61 @@
     .fs-next-text {
       font-size: 14px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;
     }
+
+    /* Layout responsivo: vertical táctil en celular (<900px) y 2 columnas en PC/laptop (>=900px) */
+    .remote-layout,
+    .remote-col-live,
+    .remote-col-content {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .stage-layout {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    @media (min-width: 900px) {
+      .app {
+        max-width: 1240px;
+        padding-bottom: 84px;
+      }
+      .bottom-nav-inner {
+        max-width: 1240px;
+      }
+      main {
+        padding: 18px 22px;
+      }
+      .remote-layout {
+        display: grid;
+        grid-template-columns: minmax(340px, 5fr) minmax(440px, 7fr);
+        gap: 18px;
+        align-items: start;
+      }
+      .remote-col-live {
+        position: sticky;
+        top: 74px;
+        gap: 14px;
+      }
+      .remote-col-content {
+        gap: 14px;
+        min-width: 0;
+      }
+      .preview-box {
+        min-height: 220px;
+        padding: 26px 20px;
+      }
+      .preview-text {
+        font-size: 21px;
+      }
+      .slide-list {
+        max-height: calc(100dvh - 380px);
+        min-height: 280px;
+      }
+      #quickSearchResults {
+        max-height: 250px !important;
+      }
+    }
   </style>
 </head>
 <body>
@@ -269,65 +324,69 @@
 
     <main>
       <!-- ==================== TAB 1: CONTROL REMOTO ==================== -->
-      <section id="tab-remote" style="display:flex;flex-direction:column;gap:12px;">
-        <div id="previewBox" class="preview-box" onclick="enterFullscreenMode()" style="cursor:pointer;" title="Toca para abrir en Pantalla Completa">
-          <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap;justify-content:center;">
-            <span id="previewLiveTag" style="font-size:9px;font-weight:900;letter-spacing:0.14em;text-transform:uppercase;padding:2px 8px;border-radius:999px;background:rgba(16,185,129,0.22);border:1px solid rgba(52,211,153,0.45);color:#6ee7b7;">● EN VIVO</span>
-            <span id="previewSectionTag" style="font-size:10px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#fdba74;"></span>
-          </div>
-          <div id="previewTitle" class="preview-title"></div>
-          <div id="previewText" class="preview-text">Esperando conexión con Vision ICLVD...</div>
-          <div id="previewSub" class="preview-sub hidden"></div>
-        </div>
-
-        <!-- Barra clara de Siguiente Diapositiva en Control Remoto -->
-        <div id="remoteNextStrip" style="background:rgba(255,255,255,0.03);border:1px dashed rgba(249,115,22,0.35);border-radius:14px;padding:10px 14px;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">
-          <div style="min-width:0;flex:1;">
-            <div style="font-size:10px;font-weight:800;letter-spacing:0.14em;text-transform:uppercase;color:#fdba74;margin-bottom:3px;">
-              ▶ SIGUIENTE <span id="remoteNextLabel" style="color:var(--muted);font-weight:700;"></span>
+      <section id="tab-remote" class="remote-layout">
+        <div class="remote-col-live">
+          <div id="previewBox" class="preview-box" onclick="enterFullscreenMode()" style="cursor:pointer;" title="Toca para abrir en Pantalla Completa">
+            <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap;justify-content:center;">
+              <span id="previewLiveTag" style="font-size:9px;font-weight:900;letter-spacing:0.14em;text-transform:uppercase;padding:2px 8px;border-radius:999px;background:rgba(16,185,129,0.22);border:1px solid rgba(52,211,153,0.45);color:#6ee7b7;">● EN VIVO</span>
+              <span id="previewSectionTag" style="font-size:10px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#fdba74;"></span>
             </div>
-            <div id="remoteNextText" style="font-size:12.5px;line-height:1.35;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-              Sin diapositiva siguiente
-            </div>
+            <div id="previewTitle" class="preview-title"></div>
+            <div id="previewText" class="preview-text">Esperando conexión con Vision ICLVD...</div>
+            <div id="previewSub" class="preview-sub hidden"></div>
           </div>
-        </div>
 
-        <div class="nav-grid">
-          <button class="btn btn-big" onclick="sendCmd('prev')">◀ Anterior</button>
-          <button class="btn btn-primary" onclick="sendCmd('next')">Siguiente ▶</button>
-        </div>
-
-        <div class="actions-grid">
-          <button id="btnBlackout" class="btn btn-danger btn-sm" onclick="sendCmd('toggle-blackout')">Blackout</button>
-          <button id="btnText" class="btn btn-sm" onclick="sendCmd('toggle-text')">Ocultar Texto</button>
-          <button class="btn btn-amber btn-sm" onclick="openAlertModal()">Aviso</button>
-        </div>
-
-        <!-- Búsqueda Rápida de Alabanzas y Biblia desde el Remoto (sin procesos pesados) -->
-        <div class="card" style="padding:13px 14px;">
-          <div class="card-label" style="margin-bottom:8px;">
-            <span>🔍 Búsqueda Rápida</span>
-            <div style="display:inline-flex;gap:4px;">
-              <button id="qsModeSongs" type="button" class="btn btn-sm" style="padding:4px 9px;font-size:11px;border-color:rgba(16,185,129,0.5);background:var(--emerald-dim);color:#6ee7b7;" onclick="setQuickSearchMode('songs')">🎵 Alabanzas</button>
-              <button id="qsModeBible" type="button" class="btn btn-sm" style="padding:4px 9px;font-size:11px;" onclick="setQuickSearchMode('bible')">📖 Biblia</button>
+          <!-- Barra clara de Siguiente Diapositiva en Control Remoto -->
+          <div id="remoteNextStrip" style="background:rgba(255,255,255,0.03);border:1px dashed rgba(249,115,22,0.35);border-radius:14px;padding:10px 14px;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">
+            <div style="min-width:0;flex:1;">
+              <div style="font-size:10px;font-weight:800;letter-spacing:0.14em;text-transform:uppercase;color:#fdba74;margin-bottom:3px;">
+                ▶ SIGUIENTE <span id="remoteNextLabel" style="color:var(--muted);font-weight:700;"></span>
+              </div>
+              <div id="remoteNextText" style="font-size:12.5px;line-height:1.35;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                Sin diapositiva siguiente
+              </div>
             </div>
           </div>
-          <div style="display:flex;gap:8px;">
-            <input id="quickSearchInput" type="text" placeholder="Buscar alabanza por título o frase..." onkeydown="if(event.key==='Enter')runQuickSearch()" style="flex:1;padding:10px 12px;font-size:13px;" />
-            <button type="button" class="btn btn-primary btn-sm" style="padding:0 14px;" onclick="runQuickSearch()">Buscar</button>
+
+          <div class="nav-grid">
+            <button class="btn btn-big" onclick="sendCmd('prev')">◀ Anterior</button>
+            <button class="btn btn-primary" onclick="sendCmd('next')">Siguiente ▶</button>
           </div>
-          <div id="quickSearchResults" style="margin-top:8px;display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto;"></div>
+
+          <div class="actions-grid">
+            <button id="btnBlackout" class="btn btn-danger btn-sm" onclick="sendCmd('toggle-blackout')">Blackout</button>
+            <button id="btnText" class="btn btn-sm" onclick="sendCmd('toggle-text')">Ocultar Texto</button>
+            <button class="btn btn-amber btn-sm" onclick="openAlertModal()">Aviso</button>
+          </div>
         </div>
 
-        <div class="card">
-          <div class="card-label">
-            <span>Diapositivas / Estrofas</span>
-            <span id="slidesCount">0</span>
+        <div class="remote-col-content">
+          <!-- Búsqueda Rápida de Alabanzas y Biblia desde el Remoto (sin procesos pesados) -->
+          <div class="card" style="padding:13px 14px;">
+            <div class="card-label" style="margin-bottom:8px;">
+              <span>🔍 Búsqueda Rápida</span>
+              <div style="display:inline-flex;gap:4px;">
+                <button id="qsModeSongs" type="button" class="btn btn-sm" style="padding:4px 9px;font-size:11px;border-color:rgba(16,185,129,0.5);background:var(--emerald-dim);color:#6ee7b7;" onclick="setQuickSearchMode('songs')">🎵 Alabanzas</button>
+                <button id="qsModeBible" type="button" class="btn btn-sm" style="padding:4px 9px;font-size:11px;" onclick="setQuickSearchMode('bible')">📖 Biblia</button>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <input id="quickSearchInput" type="text" placeholder="Buscar alabanza por título o frase..." onkeydown="if(event.key==='Enter')runQuickSearch()" style="flex:1;padding:10px 12px;font-size:13px;" />
+              <button type="button" class="btn btn-primary btn-sm" style="padding:0 14px;" onclick="runQuickSearch()">Buscar</button>
+            </div>
+            <div id="quickSearchResults" style="margin-top:8px;display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto;"></div>
           </div>
-          <div id="remoteChips" class="chips-row" style="margin-bottom:10px;"></div>
-          <div id="slidesList" class="slide-list">
-            <div style="color:var(--muted);font-size:13px;text-align:center;padding:18px;">
-              Selecciona una canción o capítulo desde cabina, el buscador rápido o el Plan de Servicio.
+
+          <div class="card">
+            <div class="card-label">
+              <span>Diapositivas / Estrofas</span>
+              <span id="slidesCount">0</span>
+            </div>
+            <div id="remoteChips" class="chips-row" style="margin-bottom:10px;"></div>
+            <div id="slidesList" class="slide-list">
+              <div style="color:var(--muted);font-size:13px;text-align:center;padding:18px;">
+                Selecciona una canción o capítulo desde cabina, el buscador rápido o el Plan de Servicio.
+              </div>
             </div>
           </div>
         </div>

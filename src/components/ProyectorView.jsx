@@ -79,10 +79,12 @@ function TeleprompterLayer({
   mostrarBarraInferior,
   textAlign,
 }) {
+  const nudgeTeleprompter = useStore((s) => s.nudgeTeleprompter);
   const viewportRef = useRef(null);
   const trackRef = useRef(null);
   const jumpBaseVhRef = useRef(0);
   const localWheelVhRef = useRef(0);
+  const localHoldUntilRef = useRef(0);
   const lastSeqRef = useRef(-1);
   const lastMensajeRef = useRef(null);
 
@@ -95,6 +97,7 @@ function TeleprompterLayer({
       lastMensajeRef.current = teleprompter.mensajeId;
       jumpBaseVhRef.current = 0;
       localWheelVhRef.current = 0;
+      localHoldUntilRef.current = 0;
     }
 
     // Resuelve saltos manuales a párrafo específico o reinicio al inicio
@@ -119,6 +122,12 @@ function TeleprompterLayer({
     const applyTransform = (nowMs) => {
       const vpH = Math.max(1, viewport.clientHeight);
       const maxScrollPx = Math.max(0, track.scrollHeight - vpH * 0.55);
+      const inManualHold =
+        nowMs < (Number(teleprompter.manualHoldUntil) || 0) ||
+        nowMs < localHoldUntilRef.current;
+      track.style.transition = inManualHold
+        ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)'
+        : 'none';
       const relVh = computeTeleprompterOffsetVh(teleprompter, nowMs);
       const totalVh = Math.max(0, jumpBaseVhRef.current + relVh + localWheelVhRef.current);
       const offsetPx = Math.min(maxScrollPx, (totalVh / 100) * vpH);
@@ -152,8 +161,15 @@ function TeleprompterLayer({
     const track = trackRef.current;
     if (!viewport || !track) return;
     const vpH = Math.max(1, viewport.clientHeight);
-    const deltaVh = (e.deltaY / vpH) * 100 * 0.6;
+    const deltaVh = (e.deltaY / vpH) * 100 * 0.55;
+    // En la Vista Previa del operador sincroniza también al proyector con pausa suave
+    if (typeof window !== 'undefined' && window.location.hash !== '#/proyector' && typeof nudgeTeleprompter === 'function') {
+      nudgeTeleprompter(deltaVh);
+      return;
+    }
     localWheelVhRef.current += deltaVh;
+    localHoldUntilRef.current = Date.now() + 1200;
+    track.style.transition = 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)';
     const maxScrollPx = Math.max(0, track.scrollHeight - vpH * 0.55);
     const relVh = computeTeleprompterOffsetVh(teleprompter, Date.now());
     const totalVh = Math.max(0, jumpBaseVhRef.current + relVh + localWheelVhRef.current);
@@ -161,8 +177,14 @@ function TeleprompterLayer({
     track.style.transform = `translate3d(0, ${-offsetPx.toFixed(2)}px, 0)`;
   };
 
-  const lineH = Math.max(1.38, (Number(interlineado) || 1.18) + 0.18);
+  const fontScale = Math.max(0.75, Math.min(1.65, Number(teleprompter.fontScale) || 1));
+  const lineH = Math.max(1.5, (Number(interlineado) || 1.18) + 0.28);
   const fullHeading = `${teleprompter.codigo ? `${teleprompter.codigo} · ` : ''}${teleprompter.titulo || ''}`.trim();
+  const strongContrastShadow = computedTextShadow
+    ? `${computedTextShadow}, 0 2px 14px rgba(0,0,0,0.88), 0 1px 3px rgba(0,0,0,0.95)`
+    : '0 3px 16px rgba(0,0,0,0.9), 0 1px 3px rgba(0,0,0,0.96)';
+  const paragraphFontSize = `clamp(${Math.round(22 * fontScale)}px, ${(4.5 * fontScale).toFixed(2)}vh, ${Math.round(74 * fontScale)}px)`;
+  const headingFontSize = `clamp(${Math.round(16 * fontScale)}px, ${(2.6 * fontScale).toFixed(2)}vh, ${Math.round(38 * fontScale)}px)`;
 
   return (
     <div
@@ -177,8 +199,9 @@ function TeleprompterLayer({
         fontFamily: fuente,
         color: colorTexto,
         textAlign: textAlign === 'right' ? 'right' : textAlign === 'center' ? 'center' : 'left',
-        WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 10%, black 88%, transparent 100%)',
-        maskImage: 'linear-gradient(to bottom, transparent 0%, black 10%, black 88%, transparent 100%)',
+        background: 'linear-gradient(180deg, rgba(3,7,10,0.38) 0%, rgba(3,7,10,0.56) 20%, rgba(3,7,10,0.56) 80%, rgba(3,7,10,0.38) 100%)',
+        WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 9%, black 89%, transparent 100%)',
+        maskImage: 'linear-gradient(to bottom, transparent 0%, black 9%, black 89%, transparent 100%)',
       }}
     >
       <div
@@ -189,16 +212,16 @@ function TeleprompterLayer({
           paddingTop: '14vh',
           paddingBottom: '55vh',
         }}
-        className="w-full max-w-[92%] mx-auto space-y-[3.2vh]"
+        className="w-full max-w-[min(86%,72ch)] mx-auto space-y-[3.5vh]"
       >
         {fullHeading && (
           <div
-            className={`pb-[2.2vh] border-b border-white/15 tracking-[0.16em] opacity-80 font-semibold ${
+            className={`pb-[2.2vh] border-b border-white/20 tracking-[0.14em] opacity-90 font-semibold ${
               mayusculas ? 'uppercase' : ''
             }`}
             style={{
-              fontSize: 'clamp(16px, 2.6vh, 30px)',
-              textShadow: computedTextShadow,
+              fontSize: headingFontSize,
+              textShadow: strongContrastShadow,
             }}
           >
             {fullHeading}
@@ -210,15 +233,15 @@ function TeleprompterLayer({
             key={`${p.numero}-${idx}`}
             data-tp-num={p.numero}
             style={{
-              fontSize: 'clamp(22px, 4.3vh, 52px)',
+              fontSize: paragraphFontSize,
               lineHeight: lineH,
               fontWeight: negrita ? 700 : 600,
-              textShadow: computedTextShadow,
+              textShadow: strongContrastShadow,
               WebkitTextStroke: strokeWidth > 0 ? `${strokeWidth}px ${strokeColor}` : undefined,
             }}
-            className={`tracking-tight break-words ${mayusculas ? 'uppercase' : ''}`}
+            className={`tracking-normal break-words ${mayusculas ? 'uppercase' : ''}`}
           >
-            <span className="inline-block mr-[0.45em] text-[0.55em] font-mono opacity-55 align-middle">
+            <span className="inline-block mr-[0.45em] text-[0.54em] font-mono opacity-65 align-middle">
               ¶{p.numero}
             </span>
             {p.texto}

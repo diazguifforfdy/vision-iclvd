@@ -307,6 +307,8 @@ export default function LiveAudioAssistant({
 
   // Estado de escucha en vivo
   const [listening, setListening] = useState(false);
+  const [signalAlert, setSignalAlert] = useState(null);
+  const signalHealthRef = useRef({ clipFrames: 0, lastSoundAt: Date.now(), alert: null });
   const [audioLevel, setAudioLevel] = useState(0);
   const [statusText, setStatusText] = useState('En espera');
   const [transcript, setTranscript] = useState('');
@@ -907,8 +909,26 @@ export default function LiveAudioAssistant({
       pcmBufferRef.current.push(new Float32Array(channelData));
 
       let sq = 0;
-      for (let i = 0; i < channelData.length; i += 4) sq += channelData[i] * channelData[i];
+      let clipped = 0;
+      for (let i = 0; i < channelData.length; i += 4) {
+        const x = channelData[i];
+        sq += x * x;
+        if (Math.abs(x) >= 0.985) clipped += 1;
+      }
       const rms = Math.sqrt(sq / (channelData.length / 4)) * 260;
+      {
+        const h = signalHealthRef.current;
+        const now = Date.now();
+        h.clipFrames = clipped / (channelData.length / 4) > 0.015 ? h.clipFrames + 1 : 0;
+        if (rms > 2) h.lastSoundAt = now;
+        let next = null;
+        if (h.clipFrames >= 3) next = 'sat';
+        else if (now - h.lastSoundAt > 18000) next = 'silence';
+        if (next !== h.alert) {
+          h.alert = next;
+          setSignalAlert(next);
+        }
+      }
 
       if (rms < prof.silenceThreshold) pcmSilenceTicksRef.current += 1;
       else pcmSilenceTicksRef.current = 0;
@@ -1116,17 +1136,23 @@ export default function LiveAudioAssistant({
       } else {
         const audioConstraint = {
           ...(selectedDeviceId ? { deviceId: { exact: selectedDeviceId } } : {}),
-          noiseSuppression: prof.noiseSuppression,
-          echoCancellation: prof.echoCancellation,
-          autoGainControl: prof.autoGainControl,
-          channelCount: 1,
-          sampleRate: 16000,
+          // Modo pasivo/compartido: sin DSP del SO ni ajuste de ganancia (convive con Zoom/ManyCam)
+          noiseSuppression: false,
+          echoCancellation: false,
+          autoGainControl: false,
+          googAutoGainControl: false,
+          googAutoGainControl2: false,
+          googEchoCancellation: false,
+          googNoiseSuppression: false,
+          googHighpassFilter: false,
         };
         rawStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint, video: false });
       }
 
       streamRef.current = rawStream;
       listeningRef.current = true;
+      signalHealthRef.current = { clipFrames: 0, lastSoundAt: Date.now(), alert: null };
+      setSignalAlert(null);
       setListening(true);
       refreshDevices();
 
@@ -1440,6 +1466,13 @@ export default function LiveAudioAssistant({
       <div className="px-5 py-2 border-b border-white/[0.06] bg-white/[0.012] flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
         <div className="flex items-center gap-2 overflow-hidden min-w-0">
           <span className="text-zinc-400 shrink-0">{statusText}</span>
+          {listening && signalAlert && (
+            <span className="text-amber-400 shrink-0 text-[11px] font-semibold">
+              {signalAlert === 'sat'
+                ? '⚠️ Señal saturada: baja la ganancia de consola/entrada'
+                : '🔇 Silencio prolongado: revisa la entrada o usa respaldo ManyCam/USB'}
+            </span>
+          )}
           {sttMode === 'local-ia' && (listening || lastLatencyMs > 0) && (
             <span
               className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/30 text-sky-200 text-[10px] font-mono shrink-0"
@@ -1512,7 +1545,7 @@ export default function LiveAudioAssistant({
                   <option value="">Predeterminado</option>
                   {audioDevices.map((d, i) => (
                     <option key={d.deviceId || i} value={d.deviceId}>
-                      {d.label || `Entrada de audio ${i + 1}`}
+                      {(d.label || `Entrada de audio ${i + 1}`) + (/manycam/i.test(d.label || "") ? " (Respaldo ManyCam)" : "")}
                     </option>
                   ))}
                 </select>
