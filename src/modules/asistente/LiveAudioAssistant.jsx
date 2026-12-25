@@ -300,6 +300,8 @@ export default function LiveAudioAssistant({
   const [whisperModel, setWhisperModel] = useState(
     savedCfg.whisperModel || WHISPER_PRESETS.groq.model
   );
+  const [geminiApiKey, setGeminiApiKey] = useState(savedCfg.geminiApiKey || '');
+  const [openaiApiKey, setOpenaiApiKey] = useState(savedCfg.openaiApiKey || '');
   // Detección bíblica y de voz restringida únicamente a español (ES) para mayor ligereza y precisión
   const language = 'es';
   const [audioDevices, setAudioDevices] = useState([]);
@@ -375,6 +377,8 @@ export default function LiveAudioAssistant({
       whisperEndpoint,
       whisperApiKey,
       whisperModel,
+      geminiApiKey,
+      openaiApiKey,
       language,
       selectedDeviceId,
     });
@@ -391,6 +395,8 @@ export default function LiveAudioAssistant({
     whisperEndpoint,
     whisperApiKey,
     whisperModel,
+    geminiApiKey,
+    openaiApiKey,
     language,
     selectedDeviceId,
   ]);
@@ -1034,6 +1040,7 @@ export default function LiveAudioAssistant({
               mimeType: blob.type,
               endpoint: whisperEndpoint,
               apiKey: whisperApiKey,
+              openaiApiKey,
               model: whisperModel,
               language,
             });
@@ -1715,6 +1722,22 @@ export default function LiveAudioAssistant({
                 onChange={(e) => setWhisperModel(e.target.value)}
                 placeholder="Modelo"
                 className="w-40 bg-zinc-900 border border-white/10 rounded-lg px-2.5 py-1 text-zinc-200"
+              />
+              <input
+                type="password"
+                value={geminiApiKey}
+                onChange={(e) => setGeminiApiKey(e.target.value)}
+                placeholder="Gemini Key opcional (resúmenes largos)"
+                aria-label="Clave API de Google Gemini opcional"
+                className="w-56 bg-zinc-900 border border-purple-500/25 rounded-lg px-2.5 py-1 text-zinc-200"
+              />
+              <input
+                type="password"
+                value={openaiApiKey}
+                onChange={(e) => setOpenaiApiKey(e.target.value)}
+                placeholder="OpenAI Key opcional (respaldo automático)"
+                aria-label="Clave API de OpenAI opcional de respaldo"
+                className="w-56 bg-zinc-900 border border-sky-500/25 rounded-lg px-2.5 py-1 text-zinc-200"
               />
             </div>
           )}

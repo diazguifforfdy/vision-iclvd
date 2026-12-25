@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createRequire } from 'module';
 
 const require = createRequire(import.meta.url);
@@ -6,10 +6,14 @@ const {
   DEFAULT_BIBLICAL_PROMPT,
   isAllowedAiEndpoint,
   resolveChatEndpoint,
+  buildSttChain,
+  buildSummaryChain,
   buildSermonSummaryMessages,
+  runSttWithFallback,
+  runSummaryWithFallback,
 } = require('../electron/ipc/aiAssistant.js');
 
-describe('AI Assistant (glosario bíblico, SSRF y resumen de sermón)', () => {
+describe('AI Assistant Multi-Proveedor (glosario, SSRF, fallback y resumen)', () => {
   it('incluye términos bíblicos clave en el glosario por defecto', () => {
     expect(DEFAULT_BIBLICAL_PROMPT).toContain('Génesis');
     expect(DEFAULT_BIBLICAL_PROMPT).toContain('Apocalipsis');
@@ -34,6 +38,86 @@ describe('AI Assistant (glosario bíblico, SSRF y resumen de sermón)', () => {
       url: 'https://api.openai.com/v1/chat/completions',
       model: 'gpt-4o-mini',
     });
+  });
+
+  it('construye cadenas ordenadas para STT y Resumen (Gemini -> Groq -> OpenAI)', () => {
+    const sttChain = buildSttChain({
+      endpoint: 'https://api.groq.com/openai/v1/audio/transcriptions',
+      apiKey: 'g-key',
+      openaiApiKey: 'o-key',
+    });
+    expect(sttChain.map((c) => c.provider)).toEqual(['groq', 'openai']);
+
+    const sumChain = buildSummaryChain({
+      geminiApiKey: 'gem-key',
+      endpoint: 'https://api.groq.com/openai/v1/audio/transcriptions',
+      apiKey: 'g-key',
+      openaiApiKey: 'o-key',
+    });
+    expect(sumChain.map((c) => c.provider)).toEqual(['gemini', 'groq', 'openai']);
+  });
+
+  it('salta automáticamente de Groq (429) a OpenAI en STT', async () => {
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        text: async () => 'Rate limit',
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ text: 'Porque de tal manera amó Dios al mundo' }),
+      });
+
+    const res = await runSttWithFallback(
+      {
+        audioBytes: new Uint8Array([1, 2, 3, 4]),
+        mimeType: 'audio/webm',
+        endpoint: 'https://api.groq.com/openai/v1/audio/transcriptions',
+        apiKey: 'g-key',
+        openaiApiKey: 'o-key',
+        language: 'es',
+      },
+      mockFetch
+    );
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(res).toEqual({
+      ok: true,
+      provider: 'openai',
+      text: 'Porque de tal manera amó Dios al mundo',
+    });
+  });
+
+  it('salta automáticamente de Gemini (503) a Groq en Resumen IA', async () => {
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        text: async () => 'Unavailable',
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: '📌 TÍTULO SUGERIDO: La Fe' } }],
+        }),
+      });
+
+    const res = await runSummaryWithFallback(
+      {
+        geminiApiKey: 'gem-key',
+        endpoint: 'https://api.groq.com/openai/v1/audio/transcriptions',
+        apiKey: 'g-key',
+        canciones: [{ titulo: 'Sublime Gracia' }],
+      },
+      mockFetch
+    );
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(res.ok).toBe(true);
+    expect(res.provider).toBe('groq');
+    expect(res.summary).toContain('La Fe');
   });
 
   it('construye los mensajes cruzando alabanzas, versículos, mensajes y transcripción', () => {

@@ -56,8 +56,10 @@ export default function ResumenCultoModal({ onClose, onNotify }) {
       cfg = {};
     }
     const apiKey = String(cfg.whisperApiKey || '').trim();
-    if (!apiKey) {
-      setAiError('Configura tu clave API (Groq u OpenAI) en el Asistente de Audio para usar el Resumen con IA.');
+    const geminiApiKey = String(cfg.geminiApiKey || '').trim();
+    const openaiApiKey = String(cfg.openaiApiKey || '').trim();
+    if (!apiKey && !geminiApiKey && !openaiApiKey) {
+      setAiError('Configura al menos una clave API (Groq, Google Gemini u OpenAI) en el Asistente de Audio.');
       return;
     }
 
@@ -66,6 +68,8 @@ export default function ResumenCultoModal({ onClose, onNotify }) {
       const res = await window.electronAPI.summarizeSermon({
         endpoint: cfg.whisperEndpoint || 'https://api.groq.com/openai/v1/audio/transcriptions',
         apiKey,
+        geminiApiKey,
+        openaiApiKey,
         nombreServicio,
         predicador,
         temaServicio,
@@ -80,7 +84,8 @@ export default function ResumenCultoModal({ onClose, onNotify }) {
         return;
       }
       setNotasResumenBitacora(res.summary);
-      onNotify?.('Resumen del culto generado con IA. Puedes revisarlo antes de compartir.');
+      const provLabel = res.provider === 'gemini' ? 'Google Gemini' : res.provider === 'groq' ? 'Groq' : res.provider === 'openai' ? 'OpenAI' : 'IA';
+      onNotify?.(`Resumen generado con ${provLabel}. Puedes revisarlo antes de compartir.`);
     } catch (err) {
       setAiError(err?.message || 'Error generando resumen con IA.');
     } finally {
