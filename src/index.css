@@ -195,10 +195,33 @@ button, input, select, [role="button"] {
   transition: all 0.2s ease;
 }
 
-/* Efecto de focus mejorado */
+/* Efecto de focus mejorado y accesible */
 input:focus,
 select:focus {
   outline: none;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid #10b981;
+  outline-offset: 2px;
+}
+
+/* Respetar preferencia de movimiento reducido */
+@media (prefers-reduced-motion: reduce) {
+  .ambient-wave-1,
+  .ambient-wave-2,
+  .proj-enter-fade,
+  .proj-enter-slide,
+  .proj-enter-zoom,
+  .animate-slide-in-up,
+  .animate-fade-in-scale {
+    animation: none !important;
+  }
 }
 
 /* Mejora visual para disabled state */

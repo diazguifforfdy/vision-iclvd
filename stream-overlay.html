@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Vision ICLVD — Lower Third Transparente (OBS / Zoom / ManyCam)</title>
+    <script src="/remote-common.js"></script>
     <style>
       * {
         box-sizing: border-box;
@@ -216,16 +217,17 @@
           .catch(() => {});
 
         function connectSse() {
-          const es = new EventSource('/api/events?role=overlay');
-          es.addEventListener('state', (ev) => {
-            try {
-              render(JSON.parse(ev.data));
-            } catch {}
+          window.ICLVDCommon.connectSse({
+            role: 'overlay',
+            retryMs: 2500,
+            events: {
+              state: (ev) => {
+                try {
+                  render(JSON.parse(ev.data));
+                } catch {}
+              },
+            },
           });
-          es.onerror = () => {
-            es.close();
-            setTimeout(connectSse, 2500);
-          };
         }
 
         connectSse();

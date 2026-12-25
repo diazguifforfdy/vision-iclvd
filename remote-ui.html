@@ -2,11 +2,12 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#070a0f" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="manifest" href="/manifest.json" />
+  <script src="/remote-common.js"></script>
   <title>Vision ICLVD · Control Remoto &amp; Atril</title>
   <style>
     :root {
@@ -354,7 +355,7 @@
           </div>
 
           <div class="actions-grid">
-            <button id="btnBlackout" class="btn btn-danger btn-sm" onclick="sendCmd('toggle-blackout')">Blackout</button>
+            <button id="btnBlackout" class="btn btn-danger btn-sm" onclick="confirmBlackout()">Blackout</button>
             <button id="btnText" class="btn btn-sm" onclick="sendCmd('toggle-text')">Ocultar Texto</button>
             <button class="btn btn-amber btn-sm" onclick="openAlertModal()">Aviso</button>
           </div>
@@ -536,16 +537,43 @@
     let transposeSteps = 0;
     let notation = localStorage.getItem('iclvd_notation') || 'en';
     let stageFontSize = Number(localStorage.getItem('iclvd_stage_font') || 22);
-    let savedPin = localStorage.getItem('iclvd_remote_pin') || '';
+    let savedPin = window.ICLVDCommon.getStoredPin();
     let pendingCmd = null;
 
-    function showToast(msg) {
-      const el = document.getElementById('toast');
-      el.textContent = msg;
-      el.style.display = 'block';
-      clearTimeout(showToast._t);
-      showToast._t = setTimeout(() => { el.style.display = 'none'; }, 2400);
+    const showToast = (msg) => window.ICLVDCommon.showToast(msg, 2400);
+
+    function confirmBlackout() {
+      const btn = document.getElementById('btnBlackout');
+      const isCurrentlyBlackout = btn && btn.classList.contains('active');
+      if (isCurrentlyBlackout) {
+        sendCmd('toggle-blackout');
+        return;
+      }
+      if (btn && btn.dataset.armed === '1') {
+        clearTimeout(btn._armTimer);
+        btn.dataset.armed = '0';
+        btn.textContent = 'Blackout';
+        sendCmd('toggle-blackout');
+        return;
+      }
+      if (btn) {
+        btn.dataset.armed = '1';
+        btn.textContent = '¿Negro? Toca otra vez';
+        clearTimeout(btn._armTimer);
+        btn._armTimer = setTimeout(() => {
+          btn.dataset.armed = '0';
+          btn.textContent = 'Blackout';
+        }, 3000);
+      }
     }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      ['alertModal', 'prayerModal', 'pinModal'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el && el.style.display === 'flex') el.style.display = 'none';
+      });
+    });
 
     function stripChords(txt) {
       return String(txt || '').replace(CHORD_RE, '').replace(/[ \t]{2,}/g, ' ');
@@ -565,22 +593,7 @@
       return lines.join('\n').trim();
     }
 
-    function flashBtnConfirm(btn, confirmLabel) {
-      if (!btn) return;
-      const origText = btn.dataset.origText || btn.textContent;
-      btn.dataset.origText = origText;
-      btn.textContent = confirmLabel;
-      btn.style.background = 'rgba(16,185,129,0.28)';
-      btn.style.borderColor = 'rgba(52,211,153,0.6)';
-      btn.style.color = '#ecfdf5';
-      clearTimeout(btn._confirmTimer);
-      btn._confirmTimer = setTimeout(() => {
-        btn.textContent = origText;
-        btn.style.background = '';
-        btn.style.borderColor = '';
-        btn.style.color = '';
-      }, 1800);
-    }
+    const flashBtnConfirm = (btn, confirmLabel) => window.ICLVDCommon.flashBtnConfirm(btn, confirmLabel, 1800);
 
     let quickSearchMode = 'songs';
     let quickSearchItems = [];
@@ -771,9 +784,7 @@
       return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
     }
 
-    function escapeHtml(s) {
-      return String(s || '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
-    }
+    const escapeHtml = window.ICLVDCommon.escapeHtml;
 
     function switchTab(tab) {
       activeTab = tab;

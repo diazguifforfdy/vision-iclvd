@@ -22,12 +22,19 @@ function readJsonSafe(filePath, fallback) {
 function writeJsonDirect(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+  let renamed = false;
   try {
-    fs.renameSync(tmp, filePath);
-  } catch {
-    fs.copyFileSync(tmp, filePath);
-    try { fs.unlinkSync(tmp); } catch {}
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    try {
+      fs.renameSync(tmp, filePath);
+      renamed = true;
+    } catch {
+      fs.copyFileSync(tmp, filePath);
+    }
+  } finally {
+    if (!renamed && fs.existsSync(tmp)) {
+      try { fs.unlinkSync(tmp); } catch {}
+    }
   }
 }
 

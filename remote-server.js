@@ -5,7 +5,11 @@ const http = require('http');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const QRCode = require('qrcode');
+
+const PIN_MAX_ATTEMPTS = 5;
+const PIN_LOCKOUT_MS = 60 * 1000;
 
 const ALLOWED_COMMANDS = new Set([
   'next',
@@ -75,6 +79,8 @@ class RemoteServer {
     this.queryBible = typeof queryBible === 'function' ? queryBible : null;
     this.clients = new Map(); // clientId -> { id, res, ip, role, device, connectedAt }
     this.nextClientId = 1;
+    this.pinAttempts = new Map(); // ip -> { count, lockedUntil }
+    this.htmlCache = new Map(); // filename -> cached HTML string (producción)
     this.chatMessages = []; // Mensajes internos en red local (nunca se proyectan al público)
     this.prayers = []; // Peticiones de oración recibidas desde cabina, WhatsApp, Zoom o diáconos por WiFi
     this.songsCatalog = []; // Índice ligero en memoria para búsqueda rápida de alabanzas en red local
@@ -218,8 +224,59 @@ class RemoteServer {
   }
 
   _readUiHtml(filename = 'remote-ui.html') {
+    if (this.htmlCache.has(filename)) {
+      return this.htmlCache.get(filename);
+    }
     const htmlPath = path.join(__dirname, filename);
-    return fs.readFileSync(htmlPath, 'utf8');
+    const html = fs.readFileSync(htmlPath, 'utf8');
+    this.htmlCache.set(filename, html);
+    return html;
+  }
+
+  _purgeExpiredPinAttempts(now = Date.now()) {
+    for (const [ip, record] of this.pinAttempts.entries()) {
+      if (record.lockedUntil && record.lockedUntil <= now) {
+        this.pinAttempts.delete(ip);
+      } else if (!record.lockedUntil && now - (record.lastAt || 0) > PIN_LOCKOUT_MS) {
+        this.pinAttempts.delete(ip);
+      }
+    }
+  }
+
+  _readJsonBody(req, res, maxBytes, onParsed) {
+    let body = '';
+    let byteLength = 0;
+    let aborted = false;
+
+    req.on('data', (chunk) => {
+      if (aborted) return;
+      byteLength += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(chunk);
+      if (byteLength > maxBytes) {
+        aborted = true;
+        res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'Payload demasiado grande.' }));
+        req.destroy();
+        return;
+      }
+      body += chunk;
+    });
+
+    req.on('end', () => {
+      if (aborted) return;
+      let parsed;
+      try {
+        parsed = JSON.parse(body || '{}');
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'JSON inválido.' }));
+        return;
+      }
+      onParsed(parsed);
+    });
+
+    req.on('error', () => {
+      aborted = true;
+    });
   }
 
   _notifyClientsChange() {
@@ -236,13 +293,16 @@ class RemoteServer {
   _broadcast(eventName, data) {
     if (!this.running || this.clients.size === 0) return;
     const payload = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
+    let removed = false;
     for (const [id, client] of this.clients.entries()) {
       try {
         client.res.write(payload);
       } catch {
         this.clients.delete(id);
+        removed = true;
       }
     }
+    if (removed) this._notifyClientsChange();
   }
 
   updateState(partialState) {
@@ -253,7 +313,47 @@ class RemoteServer {
 
   setPin(pin) {
     this.pin = String(pin || '').replace(/\D/g, '').slice(0, 6);
+    this.pinAttempts.clear();
     this._broadcast('state', { ...this.latestState, pinRequired: Boolean(this.pin) });
+  }
+
+  _getClientIp(req) {
+    return String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '') || 'LAN';
+  }
+
+  _verifyPinRequest(req, res, urlObj) {
+    if (!this.pin) return true;
+    const ip = this._getClientIp(req);
+    const now = Date.now();
+    const record = this.pinAttempts.get(ip);
+    if (record && record.lockedUntil > now) {
+      res.writeHead(429, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Demasiados intentos. Intenta de nuevo en un minuto.', pinRequired: true }));
+      return false;
+    }
+
+    const sentPin = String(req.headers['x-iclvd-pin'] || urlObj?.searchParams?.get('pin') || '').trim();
+    const a = Buffer.from(sentPin, 'utf8');
+    const b = Buffer.from(this.pin, 'utf8');
+    const matches = a.length === b.length && crypto.timingSafeEqual(a, b);
+
+    if (matches) {
+      if (record) this.pinAttempts.delete(ip);
+      return true;
+    }
+
+    if (this.pinAttempts.size > 500) {
+      this._purgeExpiredPinAttempts(now);
+    }
+    const nextCount = (record && record.lockedUntil > 0 && record.lockedUntil <= now ? 0 : record?.count || 0) + 1;
+    this.pinAttempts.set(ip, {
+      count: nextCount,
+      lockedUntil: nextCount >= PIN_MAX_ATTEMPTS ? now + PIN_LOCKOUT_MS : 0,
+      lastAt: now,
+    });
+    res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: false, error: 'PIN incorrecto o requerido.', pinRequired: true }));
+    return false;
   }
 
   async getStatus() {
@@ -334,8 +434,7 @@ class RemoteServer {
       const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
       const pathname = urlObj.pathname;
 
-      // CORS básico para herramientas locales
-      res.setHeader('Access-Control-Allow-Origin', '*');
+      // CORS restringido: solo mismo origen (las UIs se sirven desde este mismo servidor)
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-ICLVD-Pin');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
 
@@ -343,6 +442,13 @@ class RemoteServer {
         res.writeHead(204);
         res.end();
         return;
+      }
+
+      // Exigir PIN (con rate limiting y comparación constante) en todos los endpoints /api/* cuando esté configurado
+      if (pathname.startsWith('/api/')) {
+        if (!this._verifyPinRequest(req, res, urlObj)) {
+          return;
+        }
       }
 
       // 1) App web móvil (Control Remoto + Plan de Servicio + Stage Display + Atril Pantalla Completa)
@@ -380,6 +486,19 @@ class RemoteServer {
         } catch (err) {
           res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
           res.end('Error cargando Stream Overlay: ' + (err.message || err));
+        }
+        return;
+      }
+
+      // 1d) Utilidades compartidas JS para las interfaces remotas
+      if (req.method === 'GET' && pathname === '/remote-common.js') {
+        try {
+          const js = this._readUiHtml('remote-common.js');
+          res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=300' });
+          res.end(js);
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Error cargando remote-common.js: ' + (err.message || err));
         }
         return;
       }
@@ -526,10 +645,14 @@ class RemoteServer {
         res.write(`event: chat_history\ndata: ${JSON.stringify(this.chatMessages)}\n\n`);
         res.write(`event: prayers_list\ndata: ${JSON.stringify(this.prayers)}\n\n`);
 
-        req.on('close', () => {
-          this.clients.delete(id);
-          this._notifyClientsChange();
-        });
+        const cleanupClient = () => {
+          if (this.clients.delete(id)) {
+            this._notifyClientsChange();
+          }
+        };
+        req.on('close', cleanupClient);
+        req.on('error', cleanupClient);
+        res.on('error', cleanupClient);
         return;
       }
 
@@ -541,26 +664,15 @@ class RemoteServer {
       }
 
       if (req.method === 'POST' && pathname === '/api/chat') {
-        let body = '';
-        req.on('data', (chunk) => {
-          body += chunk;
-          if (body.length > 16384) req.destroy();
-        });
-        req.on('end', () => {
-          try {
-            const parsed = JSON.parse(body || '{}');
-            const msg = this.addChatMessage(parsed);
-            if (!msg) {
-              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-              res.end(JSON.stringify({ ok: false, error: 'Mensaje vacío.' }));
-              return;
-            }
-            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: true, message: msg }));
-          } catch {
+        this._readJsonBody(req, res, 16384, (parsed) => {
+          const msg = this.addChatMessage(parsed);
+          if (!msg) {
             res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: 'JSON inválido.' }));
+            res.end(JSON.stringify({ ok: false, error: 'Mensaje vacío.' }));
+            return;
           }
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, message: msg }));
         });
         return;
       }
@@ -573,66 +685,40 @@ class RemoteServer {
       }
 
       if (req.method === 'POST' && pathname === '/api/prayers') {
-        let body = '';
-        req.on('data', (chunk) => {
-          body += chunk;
-          if (body.length > 16384) req.destroy();
-        });
-        req.on('end', () => {
-          try {
-            const parsed = JSON.parse(body || '{}');
-            const item = this.addPrayer({
-              nombre: parsed.nombre,
-              categoria: parsed.categoria,
-              texto: parsed.texto,
-              origen: parsed.origen || 'WiFi Móvil',
-            });
-            if (!item) {
-              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-              res.end(JSON.stringify({ ok: false, error: 'Escribe el motivo de oración.' }));
-              return;
-            }
-            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: true, prayer: item }));
-          } catch {
+        this._readJsonBody(req, res, 16384, (parsed) => {
+          const item = this.addPrayer({
+            nombre: parsed.nombre,
+            categoria: parsed.categoria,
+            texto: parsed.texto,
+            origen: parsed.origen || 'WiFi Móvil',
+          });
+          if (!item) {
             res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: 'JSON inválido.' }));
+            res.end(JSON.stringify({ ok: false, error: 'Escribe el motivo de oración.' }));
+            return;
           }
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, prayer: item }));
         });
         return;
       }
 
       // 5) Comandos desde el celular/tablet/pastor hacia Vision ICLVD
       if (req.method === 'POST' && pathname === '/api/command') {
-        if (this.pin) {
-          const sentPin = String(req.headers['x-iclvd-pin'] || '').trim();
-          if (sentPin !== this.pin) {
-            res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: 'PIN incorrecto o requerido.', pinRequired: true }));
+        this._readJsonBody(req, res, 65536, (parsed) => {
+          const action = String(parsed.action || '');
+          if (!ALLOWED_COMMANDS.has(action)) {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'Comando no permitido.' }));
             return;
           }
-        }
-
-        let body = '';
-        req.on('data', (chunk) => {
-          body += chunk;
-          if (body.length > 65536) req.destroy();
-        });
-        req.on('end', () => {
           try {
-            const parsed = JSON.parse(body || '{}');
-            const action = String(parsed.action || '');
-            if (!ALLOWED_COMMANDS.has(action)) {
-              res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-              res.end(JSON.stringify({ ok: false, error: 'Comando no permitido.' }));
-              return;
-            }
             this.onCommand({ action, payload: parsed.payload ?? null });
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: true }));
           } catch (err) {
-            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: false, error: 'JSON inválido.' }));
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err?.message || 'Error ejecutando comando.' }));
           }
         });
         return;
@@ -653,13 +739,17 @@ class RemoteServer {
     this.server = server;
     this.running = true;
     this.keepAliveTimer = setInterval(() => {
+      this._purgeExpiredPinAttempts();
+      let removed = false;
       for (const [id, client] of this.clients.entries()) {
         try {
           client.res.write(': ping\n\n');
         } catch {
           this.clients.delete(id);
+          removed = true;
         }
       }
+      if (removed) this._notifyClientsChange();
     }, 15000);
 
     return this.getStatus();

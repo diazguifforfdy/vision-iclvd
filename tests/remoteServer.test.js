@@ -33,9 +33,14 @@ describe('Servidor WiFi Local (Control Remoto y Stage Display)', () => {
     const html = await htmlResp.text();
     expect(html).toContain('Vision ICLVD');
 
-    // 2) Estado JSON actualizado
+    // 2) Estado JSON actualizado: sin PIN -> 401, con PIN -> 200
     srv.updateState({ titulo: 'Sublime Gracia', texto: '[G]Sublime gracia del Señor' });
-    const stateResp = await fetch(`http://127.0.0.1:${testPort}/api/state`);
+    const unauthState = await fetch(`http://127.0.0.1:${testPort}/api/state`);
+    expect(unauthState.status).toBe(401);
+    const stateResp = await fetch(`http://127.0.0.1:${testPort}/api/state`, {
+      headers: { 'X-ICLVD-Pin': '4321' },
+    });
+    expect(stateResp.status).toBe(200);
     const stateJson = await stateResp.json();
     expect(stateJson.titulo).toBe('Sublime Gracia');
 
@@ -47,7 +52,7 @@ describe('Servidor WiFi Local (Control Remoto y Stage Display)', () => {
     });
     expect(unauth.status).toBe(401);
 
-    // 4) Comando con PIN correcto debe ejecutarse
+    // 4) Comando con PIN correcto debe ejecutarse (resetea intentos fallidos)
     const auth = await fetch(`http://127.0.0.1:${testPort}/api/command`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-ICLVD-Pin': '4321' },
@@ -55,6 +60,57 @@ describe('Servidor WiFi Local (Control Remoto y Stage Display)', () => {
     });
     expect(auth.status).toBe(200);
     expect(received).toEqual([{ action: 'next', payload: null }]);
+
+    // 5) Payload demasiado grande debe devolver 413
+    const huge = await fetch(`http://127.0.0.1:${testPort}/api/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-ICLVD-Pin': '4321' },
+      body: JSON.stringify({ action: 'next', payload: 'x'.repeat(70000) }),
+    });
+    expect(huge.status).toBe(413);
+
+    // 6) Rate limiting: tras 5 intentos fallidos debe bloquear con 429
+    for (let i = 0; i < 5; i++) {
+      const r = await fetch(`http://127.0.0.1:${testPort}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-ICLVD-Pin': '0000' },
+        body: JSON.stringify({ action: 'next' }),
+      });
+      expect(r.status).toBe(401);
+    }
+    const locked = await fetch(`http://127.0.0.1:${testPort}/api/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-ICLVD-Pin': '4321' },
+      body: JSON.stringify({ action: 'next' }),
+    });
+    expect(locked.status).toBe(429);
+  });
+
+  it('permite POST /api/chat y valida errores de payload vacío', async () => {
+    const testPort = 43553;
+    srv = new RemoteServer();
+    await srv.start({ port: testPort, pin: '' });
+
+    const empty = await fetch(`http://127.0.0.1:${testPort}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '   ' }),
+    });
+    expect(empty.status).toBe(400);
+
+    const ok = await fetch(`http://127.0.0.1:${testPort}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: 'Cabina', channel: 'todos', text: 'Listos para iniciar' }),
+    });
+    expect(ok.status).toBe(200);
+    const json = await ok.json();
+    expect(json.ok).toBe(true);
+    expect(json.message.text).toBe('Listos para iniciar');
+
+    const listResp = await fetch(`http://127.0.0.1:${testPort}/api/chat`);
+    const listJson = await listResp.json();
+    expect(listJson.messages).toHaveLength(1);
   });
 
   it('sirve el Portal del Pastor (/pastor), consultas de mensajes/Biblia y agregar a Lista de Culto', async () => {

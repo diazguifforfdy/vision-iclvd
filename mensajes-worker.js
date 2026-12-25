@@ -27,17 +27,21 @@ async function doOpenDb() {
   }
 
   // Copia el archivo a memoria WASM. Con SQLITE_DESERIALIZE_READONLY, SQLite
-  // usa ese buffer directamente, así que NO lo liberamos.
-  const u8 = new Uint8Array(fs.readFileSync(dbPath));
+  // usa ese buffer directamente, así que NO lo liberamos. Liberamos el buffer JS temporal.
+  let rawBuf = fs.readFileSync(dbPath);
+  let u8 = new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength);
+  const byteLength = u8.length;
   wasmBufferPtr = sqlite3.wasm.allocFromTypedArray(u8);
+  u8 = null;
+  rawBuf = null;
 
   db = new sqlite3.oo1.DB();
   const rc = sqlite3.capi.sqlite3_deserialize(
     db.pointer,
     'main',
     wasmBufferPtr,
-    u8.length,
-    u8.length,
+    byteLength,
+    byteLength,
     sqlite3.capi.SQLITE_DESERIALIZE_READONLY
   );
   if (rc !== 0) {
@@ -146,6 +150,13 @@ function handle(op, payload) {
 }
 
 if (process.parentPort) {
+  process.on('uncaughtException', (err) => {
+    console.error('[mensajes-worker] uncaughtException:', err?.message || err);
+  });
+  process.on('unhandledRejection', (reason) => {
+    console.error('[mensajes-worker] unhandledRejection:', reason?.message || reason);
+  });
+
   process.parentPort.on('message', (e) => {
     const msg = unwrap(e);
     if (!msg || typeof msg !== 'object' || msg.type !== 'request') return;

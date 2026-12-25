@@ -117,7 +117,7 @@ jobs:
   publish-metadata:
     name: Finalizar publicación y notas de versión
     needs: [release-windows, release-mac, release-linux]
-    if: always()
+    if: success()
     runs-on: ubuntu-latest
     steps:
       - name: Checkout código

@@ -1,33 +1,23 @@
 const { app, BrowserWindow, screen, ipcMain, dialog, protocol, utilityProcess, shell, session, desktopCapturer, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { Readable } = require('stream');
 const { autoUpdater } = require('electron-updater');
 const AdmZip = require('adm-zip');
 const { RemoteServer } = require('./remote-server');
 const { syncBundledImagesNonDestructive, ensureUserSongsFile } = require('./persistent-data-sync');
 const { extractYouTubeVideoId, extractLyricsFromDescription } = require('./youtube-lyrics-utils');
-
-// Extensiones multimedia permitidas (imágenes y videos en bucle para fondos de proyección)
-const ALLOWED_IMAGE_EXTS = new Set([
-  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp',
-  '.mp4', '.webm', '.mov', '.m4v',
-]);
-
-// Escritura atómica asíncrona: escribe en archivo temporal y renombra,
-// evitando corrupción de JSON ante apagones y sin bloquear el event loop en vivo.
-async function writeFileAtomic(filePath, content) {
-  const dir = path.dirname(filePath);
-  await fs.promises.mkdir(dir, { recursive: true });
-  const tmpPath = `${filePath}.${Date.now()}-${Math.random().toString(36).slice(2, 7)}.tmp`;
-  await fs.promises.writeFile(tmpPath, content, 'utf8');
-  try {
-    await fs.promises.rename(tmpPath, filePath);
-  } catch (err) {
-    // Fallback en Windows si el destino está momentáneamente bloqueado
-    await fs.promises.copyFile(tmpPath, filePath);
-    await fs.promises.unlink(tmpPath).catch(() => {});
-  }
-}
+const {
+  ALLOWED_IMAGE_EXTS,
+  writeFileAtomic,
+  createErrorLogger,
+  hardenWindowNavigation: _hardenWindowNavigation,
+} = require('./electron/utils/fileOps');
+const { registerOnlineMediaHandlers } = require('./electron/ipc/onlineMedia');
+const { registerYouTubeLyricsHandlers } = require('./electron/ipc/youtubeLyrics');
+const { registerProjectorHandlers } = require('./electron/ipc/projector');
+const { createUpdaterController } = require('./electron/ipc/updater');
+const { registerBackupHandlers } = require('./electron/ipc/backup');
 
 // Conserva la carpeta de datos del usuario (canciones, imágenes, configuración)
 // aunque la app se renombró de "Proyektor ICLVD" a "Vision ICLVD".
@@ -38,13 +28,20 @@ app.setPath('userData', path.join(app.getPath('appData'), 'proyector-web-iclvd')
 // el volumen o la ganancia del micrófono en el SO mientras operan Zoom o ManyCam.
 app.commandLine.appendSwitch('disable-features', 'WebRtcAllowInputVolumeAdjustment');
 
+const appendErrorLog = createErrorLogger(() => app.getPath('userData'));
+const hardenWindowNavigation = (win) => _hardenWindowNavigation(win, app.isPackaged);
+
 // Manejo global de errores no capturados en el proceso principal:
-// se registran en consola para evitar cierres silenciosos.
+// se registran en consola y archivo para evitar cierres silenciosos.
 process.on('uncaughtException', (err) => {
-  console.error('[main] uncaughtException:', err && err.stack ? err.stack : err);
+  const msg = err && err.stack ? err.stack : err;
+  console.error('[main] uncaughtException:', msg);
+  appendErrorLog('uncaughtException', msg);
 });
 process.on('unhandledRejection', (reason) => {
-  console.error('[main] unhandledRejection:', reason);
+  const msg = reason && reason.stack ? reason.stack : reason;
+  console.error('[main] unhandledRejection:', msg);
+  appendErrorLog('unhandledRejection', msg);
 });
 
 let mainWindow;
@@ -65,8 +62,8 @@ function registerImageProtocol() {
       const filename = decodeURIComponent(url.pathname).replace(/^\/+/, '');
       // Evita path traversal (../)
       const safe = path.basename(filename);
-      const full = path.join(imagesDir, safe);
-      if (!full.startsWith(imagesDir)) {
+      const full = path.resolve(imagesDir, safe);
+      if (!full.startsWith(path.resolve(imagesDir) + path.sep)) {
         return new Response('Forbidden', { status: 403 });
       }
       const ext = path.extname(full).toLowerCase();
@@ -112,12 +109,12 @@ function registerImageProtocol() {
         }
       }
 
-      const data = await fs.promises.readFile(full);
-      return new Response(data, {
+      const webStream = Readable.toWeb(fs.createReadStream(full));
+      return new Response(webStream, {
         headers: {
           'Content-Type': mime,
           'Accept-Ranges': 'bytes',
-          'Content-Length': String(data.length),
+          'Content-Length': String(stat.size),
           'Cache-Control': 'public, max-age=3600',
         },
       });
@@ -144,6 +141,7 @@ function createWindows() {
       preload: path.join(__dirname, 'preload.js'),
     },
   });
+  hardenWindowNavigation(mainWindow);
 
   // Carga del build empaquetado (dist/index.html)
   const distIndex = path.join(__dirname, 'dist', 'index.html');
@@ -452,525 +450,13 @@ ipcMain.handle('images/import-paths', async (_event, payload) => {
 });
 
 // Traductor espiritual español → inglés para búsquedas de fondos panorámicos HD y videos reverentes
-function normalizeOnlineQuery(raw) {
-  const dict = {
-    cielo: 'sky clouds',
-    cielos: 'sky clouds',
-    atardecer: 'sunset sky',
-    amanecer: 'sunrise mountain',
-    nubes: 'clouds sunlight',
-    nube: 'clouds',
-    montana: 'mountain sunrise',
-    montanas: 'mountains landscape',
-    bosque: 'forest sunlight',
-    luz: 'sunbeams light',
-    rayos: 'sunbeams clouds',
-    oceano: 'calm ocean horizon',
-    mar: 'calm ocean horizon',
-    agua: 'calm water lake',
-    lago: 'calm lake reflection',
-    rio: 'peaceful river nature',
-    noche: 'starry night sky',
-    estrellas: 'starry night sky',
-    estrellada: 'milky way stars',
-    galaxia: 'nebula stars space',
-    universo: 'nebula stars',
-    cruz: 'cross sunset sky',
-    fe: 'cross sunrise sky',
-    iglesia: 'church sunlight',
-    biblia: 'open bible light',
-    fuego: 'golden light warm',
-    llama: 'candle light warm',
-    paloma: 'white dove sky',
-    pan: 'bread wheat',
-    vino: 'grapevine wheat',
-    trigo: 'golden wheat field',
-    santa: 'bread wine wheat',
-    cena: 'bread wine wheat',
-    adoracion: 'golden sky sunbeams clouds',
-    alabanza: 'sunrise sky light rays',
-    uncion: 'golden light rays clouds',
-    espiritu: 'white dove clouds light',
-    paz: 'calm lake mountains sunrise',
-    oracion: 'quiet sunrise mountain sky',
-    avivamiento: 'golden sunbeams clouds sky',
-    gracia: 'sunrise ocean calm light',
-    altar: 'church light candle warm',
-    pacto: 'rainbow sky landscape',
-    gloria: 'sunbeams clouds heaven',
-    santo: 'heavenly clouds sunbeams',
-    esperanza: 'sunrise horizon landscape',
-    creacion: 'nature mountains sky sunrise',
-    abstracto: 'abstract light bokeh',
-    oscuro: 'dark starry night',
-    dorado: 'golden sunlight',
-    naturaleza: 'nature landscape',
-    paisaje: 'landscape sunrise',
-    flores: 'meadow flowers sunlight',
-    campo: 'wheat field sunrise',
-    camino: 'peaceful path nature',
-    desierto: 'desert sunrise sky',
-    viajes: 'map',
-    israel: 'israel map',
-    jerusalen: 'jerusalem',
-    tabernaculo: 'tabernacle',
-    pablo: 'paul missionary map',
-  };
-  const clean = String(raw || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .trim();
-  if (!clean) return 'sunset sky clouds';
-  const words = clean.split(/\s+/).filter(Boolean);
-  const translated = words.map((w) => dict[w] || w).join(' ');
-  return translated || clean;
-}
-
-const SECULAR_NOISE_RE =
-  /\b(bikini|lingerie|sexy|nude|alcohol|beer|vodka|whiskey|cocktail|bar|nightclub|party|disco|casino|gambling|poker|cigarette|smoking|vape|weapon|gun|rifle|war|blood|gore|horror|zombie|skeleton|halloween|witch|magic|occult|tariff|politics|protest|riot|traffic|highway|car crash|meme|cartoon|selfie|fashion|makeup|advertisement|banner|sale|discount)\b/i;
-
-function isSpiritualSafeItem(item) {
-  if (!item) return false;
-  const text = `${item.title || ''} ${item.creator || ''}`;
-  return !SECULAR_NOISE_RE.test(text);
-}
-
-// Colección curada de videos reverentes en bucle (100% dominio público / NASA / paisajes puros)
-// Garantiza resultados espirituales y limpios incluso sin configurar API Key de Pixabay.
-const CURATED_SPIRITUAL_VIDEOS = [
-  {
-    id: 'curated-clouds-1',
-    title: 'Nubes de Gloria en Movimiento (Cielo Dorado)',
-    url: 'https://upload.wikimedia.org/wikipedia/commons/transcoded/3/3e/Clouds_timelapse_at_sunset.webm/Clouds_timelapse_at_sunset.webm.480p.vp9.webm',
-    thumbnail: 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3e/Clouds_timelapse_at_sunset.webm/640px--Clouds_timelapse_at_sunset.webm.jpg',
-    width: 1280,
-    height: 720,
-    duration: 24,
-    creator: 'Galería Espiritual Curada',
-    source: 'curated-video',
-    kind: 'video',
-    tags: 'clouds sky sunset worship gloria nubes',
-  },
-  {
-    id: 'curated-stars-nasa',
-    title: 'Cielo Estrellado y Galaxia (Creación)',
-    url: 'https://images-assets.nasa.gov/video/GSFC_20180906_TESS_m13022_Sky/GSFC_20180906_TESS_m13022_Sky~small.mp4',
-    thumbnail: 'https://images-assets.nasa.gov/video/GSFC_20180906_TESS_m13022_Sky/GSFC_20180906_TESS_m13022_Sky~thumb.jpg',
-    width: 1280,
-    height: 720,
-    duration: 30,
-    creator: 'NASA · Creación',
-    source: 'curated-video',
-    kind: 'video',
-    tags: 'stars night sky galaxy creation estrellas noche',
-  },
-  {
-    id: 'curated-aurora-nasa',
-    title: 'Aurora Celestial desde el Espacio (Adoración)',
-    url: 'https://images-assets.nasa.gov/video/ISS042-E-267289_Aurora/ISS042-E-267289_Aurora~small.mp4',
-    thumbnail: 'https://images-assets.nasa.gov/video/ISS042-E-267289_Aurora/ISS042-E-267289_Aurora~thumb.jpg',
-    width: 1280,
-    height: 720,
-    duration: 25,
-    creator: 'NASA · Creación',
-    source: 'curated-video',
-    kind: 'video',
-    tags: 'aurora light worship adoration night gloria luz',
-  },
-  {
-    id: 'curated-earth-sunrise',
-    title: 'Amanecer sobre la Tierra (Luz y Esperanza)',
-    url: 'https://images-assets.nasa.gov/video/ISS030-E-180000_Sunrise/ISS030-E-180000_Sunrise~small.mp4',
-    thumbnail: 'https://images-assets.nasa.gov/video/ISS030-E-180000_Sunrise/ISS030-E-180000_Sunrise~thumb.jpg',
-    width: 1280,
-    height: 720,
-    duration: 20,
-    creator: 'NASA · Creación',
-    source: 'curated-video',
-    kind: 'video',
-    tags: 'sunrise light hope earth amanecer esperanza luz',
-  },
-];
-
-async function fetchJsonWithTimeout(url, headers = {}, timeoutMs = 9500) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const resp = await fetch(url, { headers, signal: controller.signal });
-    clearTimeout(timer);
-    if (!resp.ok) return null;
-    return await resp.json();
-  } catch {
-    clearTimeout(timer);
-    return null;
-  }
-}
-
-async function searchWikimediaCommons(query) {
-  const wikiUrl =
-    `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6` +
-    `&gsrsearch=${encodeURIComponent(`${query} filetype:bitmap`)}&gsrlimit=24` +
-    `&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=720&format=json`;
-  const data = await fetchJsonWithTimeout(
-    wikiUrl,
-    { 'User-Agent': 'Vision-ICLVD/1.7 (https://github.com/diazguifforfdy/vision-iclvd)' }
-  );
-  const pages = Object.values(data?.query?.pages || {});
-  return pages
-    .map((p) => {
-      const info = p?.imageinfo?.[0];
-      if (!info || !info.url) return null;
-      const isPhoto = /\.(jpe?g|png|webp)$/i.test(info.url) || /^image\/(jpeg|png|webp)/i.test(info.mime || '');
-      if (!isPhoto) return null;
-      const w = Number(info.width) || 0;
-      const h = Number(info.height) || 0;
-      if (w > 0 && w < 700) return null;
-      if (w > 0 && h > 0 && w < h) return null;
-      return {
-        id: `wiki-${p.pageid}`,
-        title: String(p.title || '').replace(/^File:/i, '').replace(/\.[^.]+$/, '').replace(/_/g, ' ').slice(0, 80),
-        url: info.url,
-        thumbnail: info.thumburl || info.url,
-        width: w,
-        height: h,
-        creator: 'Wikimedia Commons',
-        source: 'wikimedia',
-      };
-    })
-    .filter((it) => it && isSpiritualSafeItem(it));
-}
-
-async function searchOpenverse(query, strictWide = false) {
-  const wideParam = strictWide ? '&aspect_ratio=wide' : '';
-  const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&source=stocksnap,rawpixel&page_size=28${wideParam}&mature=false`;
-  const data = await fetchJsonWithTimeout(
-    url,
-    { 'User-Agent': 'Vision-ICLVD/1.8 (https://github.com/diazguifforfdy/vision-iclvd)' }
-  );
-  if (!data || !Array.isArray(data.results)) return [];
-  return data.results
-    .filter((r) => {
-      if (!r || !r.url || !/^https?:\/\//i.test(r.url)) return false;
-      const w = Number(r.width) || 0;
-      const h = Number(r.height) || 0;
-      if (w > 0 && w < 750) return false;
-      if (w > 0 && h > 0 && w < h * 1.05) return false;
-      return true;
-    })
-    .slice(0, 24)
-    .map((r) => ({
-      id: `ov-${String(r.id || r.url)}`,
-      title: String(r.title || 'Fondo HD').slice(0, 80),
-      url: r.url,
-      thumbnail: r.thumbnail || r.url,
-      width: Number(r.width) || 0,
-      height: Number(r.height) || 0,
-      creator: String(r.creator || ''),
-      source: String(r.source || 'openverse'),
-    }))
-    .filter(isSpiritualSafeItem);
-}
-
-async function searchNasaImages(query) {
-  const url = `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=image&page_size=18`;
-  const data = await fetchJsonWithTimeout(url, { 'User-Agent': 'Vision-ICLVD/1.7' });
-  const rawItems = data?.collection?.items || [];
-  return rawItems
-    .map((item) => {
-      const link = (item.links || []).find((l) => l.render === 'image' && /^https?:\/\//i.test(l.href || ''));
-      const meta = item.data?.[0];
-      if (!link) return null;
-      return {
-        id: `nasa-${meta?.nasa_id || link.href}`,
-        title: String(meta?.title || 'Fondo Cósmico HD').slice(0, 80),
-        url: link.href.replace('~thumb.jpg', '~medium.jpg'),
-        thumbnail: link.href,
-        width: 1920,
-        height: 1080,
-        creator: 'NASA Public Domain',
-        source: 'nasa',
-      };
-    })
-    .filter((it) => it && isSpiritualSafeItem(it));
-}
-
-async function searchNasaVideos(query) {
-  const url = `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=video&page_size=12`;
-  const data = await fetchJsonWithTimeout(url, { 'User-Agent': 'Vision-ICLVD/1.7' });
-  const rawItems = data?.collection?.items || [];
-  const out = [];
-  for (const item of rawItems.slice(0, 8)) {
-    const meta = item.data?.[0];
-    const thumb = (item.links || []).find((l) => l.render === 'image')?.href || '';
-    const title = String(meta?.title || 'Video Creación HD').slice(0, 80);
-    if (!meta?.nasa_id || !thumb) continue;
-    // Filtra videos de conferencias/personas y deja solo cielo, estrellas, tierra, sol, nubes
-    if (!/\b(earth|sky|star|nebula|galaxy|aurora|sun|cloud|cosmos|moon|sunrise|sunset)\b/i.test(`${title} ${meta?.description || ''}`)) {
-      continue;
-    }
-    const mp4Url = `https://images-assets.nasa.gov/video/${meta.nasa_id}/${meta.nasa_id}~small.mp4`;
-    out.push({
-      id: `nasav-${meta.nasa_id}`,
-      title,
-      url: mp4Url,
-      thumbnail: thumb,
-      width: 1280,
-      height: 720,
-      creator: 'NASA · Creación',
-      source: 'nasa-video',
-      kind: 'video',
-    });
-  }
-  return out;
-}
-
-async function searchPexelsPhotos(query, apiKey) {
-  const key = String(apiKey || '').trim();
-  if (!key) return [];
-  const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&orientation=landscape&per_page=24`;
-  const data = await fetchJsonWithTimeout(url, {
-    Authorization: key,
-    'User-Agent': 'Vision-ICLVD/1.8',
-  });
-  const photos = Array.isArray(data?.photos) ? data.photos : [];
-  return photos
-    .filter((p) => p && (p.src?.large2x || p.src?.large || p.src?.original))
-    .map((p) => ({
-      id: `pxl-${p.id}`,
-      title: String(p.alt || 'Pexels HD').slice(0, 80),
-      url: p.src.large2x || p.src.large || p.src.original,
-      thumbnail: p.src.medium || p.src.small || p.src.large,
-      width: Number(p.width) || 1920,
-      height: Number(p.height) || 1080,
-      creator: p.photographer ? `Pexels · ${p.photographer}` : 'Pexels',
-      source: 'pexels',
-      kind: 'image',
-    }))
-    .filter(isSpiritualSafeItem);
-}
-
-async function searchPexelsVideos(query, apiKey) {
-  const key = String(apiKey || '').trim();
-  if (!key) return [];
-  const url = `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&orientation=landscape&per_page=18`;
-  const data = await fetchJsonWithTimeout(url, {
-    Authorization: key,
-    'User-Agent': 'Vision-ICLVD/1.8',
-  });
-  const videos = Array.isArray(data?.videos) ? data.videos : [];
-  return videos
-    .map((v) => {
-      const files = Array.isArray(v?.video_files) ? v.video_files : [];
-      const best =
-        files.find((f) => f.quality === 'hd' && (f.width || 0) >= 1280) ||
-        files.find((f) => f.quality === 'hd') ||
-        files[0];
-      if (!best || !best.link) return null;
-      return {
-        id: `pxlv-${v.id}`,
-        title: String(v.url || 'Video Pexels').split('/').filter(Boolean).pop()?.replace(/[-0-9]+/g, ' ').trim() || 'Video HD Pexels',
-        url: best.link,
-        thumbnail: v.image || '',
-        width: Number(best.width) || 1280,
-        height: Number(best.height) || 720,
-        duration: Number(v.duration) || 0,
-        creator: v.user?.name ? `Pexels Video · ${v.user.name}` : 'Pexels Video',
-        source: 'pexels-video',
-        kind: 'video',
-      };
-    })
-    .filter((it) => it && isSpiritualSafeItem(it));
-}
-
-async function searchUnsplashPhotos(query, apiKey) {
-  const key = String(apiKey || '').trim();
-  if (!key) return [];
-  const url = `https://api.unsplash.com/search/photos?query=${encodeURIComponent(query)}&orientation=landscape&per_page=24&content_filter=high`;
-  const data = await fetchJsonWithTimeout(url, {
-    Authorization: `Client-ID ${key}`,
-    'Accept-Version': 'v1',
-    'User-Agent': 'Vision-ICLVD/1.8',
-  });
-  const results = Array.isArray(data?.results) ? data.results : [];
-  return results
-    .filter((r) => r && (r.urls?.regular || r.urls?.full))
-    .map((r) => ({
-      id: `uns-${r.id}`,
-      title: String(r.alt_description || r.description || 'Unsplash HD').slice(0, 80),
-      url: r.urls.regular || r.urls.full,
-      thumbnail: r.urls.small || r.urls.thumb || r.urls.regular,
-      width: Number(r.width) || 1920,
-      height: Number(r.height) || 1080,
-      creator: r.user?.name ? `Unsplash · ${r.user.name}` : 'Unsplash',
-      source: 'unsplash',
-      kind: 'image',
-    }))
-    .filter(isSpiritualSafeItem);
-}
-
-// Búsqueda resiliente de fondos panorámicos HD y videos en bucle (Pexels, Unsplash y catálogo limpio)
-ipcMain.handle('images/search-online', async (_event, rawPayload) => {
-  const isObj = rawPayload && typeof rawPayload === 'object';
-  const original = String(isObj ? rawPayload.query : rawPayload || '').trim();
-  const mediaType = isObj && rawPayload.type === 'video' ? 'video' : 'image';
-  const provider = isObj ? String(rawPayload.provider || 'all') : 'all';
-  const pexelsKey = isObj ? String(rawPayload.pexelsKey || process.env.PEXELS_API_KEY || '').trim() : String(process.env.PEXELS_API_KEY || '').trim();
-  const unsplashKey = isObj ? String(rawPayload.unsplashKey || process.env.UNSPLASH_ACCESS_KEY || '').trim() : String(process.env.UNSPLASH_ACCESS_KEY || '').trim();
-
-  if (!original) return { items: [] };
-
-  // Soporta términos separados por coma como "biblia, luz"
-  const commaParts = original.split(',').map((s) => s.trim()).filter(Boolean);
-  const normalized = normalizeOnlineQuery(commaParts.join(' '));
-  const words = normalized.split(/\s+/).filter((w) => w.length > 2);
-  const shortQuery = words.slice(0, 3).join(' ') || normalized;
-  const primaryWord = words[0] || 'sky';
-
-  const seen = new Set();
-  const collected = [];
-  const appendUnique = (list) => {
-    for (const it of list || []) {
-      if (!it || !it.url || seen.has(it.url) || !isSpiritualSafeItem(it)) continue;
-      seen.add(it.url);
-      collected.push(it);
-      if (collected.length >= 24) break;
-    }
-  };
-
-  try {
-    if (mediaType === 'video') {
-      const [pxlVids, nasaVids] = await Promise.all([
-        pexelsKey ? searchPexelsVideos(shortQuery, pexelsKey) : Promise.resolve([]),
-        searchNasaVideos(shortQuery),
-      ]);
-      appendUnique(pxlVids);
-      appendUnique(nasaVids);
-      if (collected.length < 4 && primaryWord !== shortQuery && pexelsKey) {
-        appendUnique(await searchPexelsVideos(primaryWord, pexelsKey));
-      }
-      const qLower = `${original} ${normalized}`.toLowerCase();
-      const matchingCurated = CURATED_SPIRITUAL_VIDEOS.filter((v) =>
-        qLower.split(/[\s,]+/).some((tok) => tok.length >= 3 && v.tags.includes(tok))
-      );
-      appendUnique(matchingCurated.length ? matchingCurated : CURATED_SPIRITUAL_VIDEOS);
-      return {
-        items: collected.slice(0, 24),
-        pexelsActive: Boolean(pexelsKey),
-        unsplashActive: Boolean(unsplashKey),
-      };
-    }
-
-    const isBiblicalMapQuery = /\b(map|israel|jerusalem|tabernacle|temple|exodus|paul|galilee|sinai|scroll)\b/i.test(normalized);
-    const usePexels = Boolean(pexelsKey) && (provider === 'all' || provider === 'pexels');
-    const useUnsplash = Boolean(unsplashKey) && (provider === 'all' || provider === 'unsplash');
-    const useFreeStock = provider === 'all' || provider === 'free' || (!usePexels && !useUnsplash);
-
-    const [pxl1, uns1, ov1, wiki1] = await Promise.all([
-      usePexels ? searchPexelsPhotos(shortQuery, pexelsKey) : Promise.resolve([]),
-      useUnsplash ? searchUnsplashPhotos(shortQuery, unsplashKey) : Promise.resolve([]),
-      useFreeStock ? searchOpenverse(shortQuery, !isBiblicalMapQuery) : Promise.resolve([]),
-      isBiblicalMapQuery ? searchWikimediaCommons(shortQuery) : Promise.resolve([]),
-    ]);
-    appendUnique(pxl1);
-    appendUnique(uns1);
-    appendUnique(ov1);
-    appendUnique(wiki1);
-
-    if (collected.length < 6 && primaryWord !== shortQuery) {
-      const [pxl2, uns2, ov2, wiki2] = await Promise.all([
-        usePexels ? searchPexelsPhotos(primaryWord, pexelsKey) : Promise.resolve([]),
-        useUnsplash ? searchUnsplashPhotos(primaryWord, unsplashKey) : Promise.resolve([]),
-        useFreeStock ? searchOpenverse(primaryWord, false) : Promise.resolve([]),
-        isBiblicalMapQuery ? searchWikimediaCommons(primaryWord) : Promise.resolve([]),
-      ]);
-      appendUnique(pxl2);
-      appendUnique(uns2);
-      appendUnique(ov2);
-      appendUnique(wiki2);
-    }
-
-    if (collected.length < 6) {
-      appendUnique(await searchNasaImages(shortQuery));
-    }
-
-    if (collected.length === 0) {
-      appendUnique(await searchOpenverse('sunset sky clouds landscape', true));
-    }
-
-    if (collected.length === 0) {
-      return { items: [], error: 'No se pudo conectar al catálogo de imágenes. Verifica tu conexión a Internet.' };
-    }
-    return {
-      items: collected.slice(0, 24),
-      pexelsActive: Boolean(pexelsKey),
-      unsplashActive: Boolean(unsplashKey),
-    };
-  } catch {
-    return { items: [], error: 'Sin conexión a internet o servicio de imágenes no disponible.' };
-  }
-});
-
-ipcMain.handle('images/download-online', async (_event, payload) => {
-  try {
-    const imgUrl = String(payload?.url || '');
-    if (!/^https?:\/\//i.test(imgUrl)) return { error: 'URL de archivo inválida.' };
-    const isRequestedVideo = payload?.kind === 'video' || /\.(mp4|webm)(\?|$)/i.test(imgUrl);
-    const category = normalizeMediaCategory(payload?.category || (isRequestedVideo ? 'Videos en Bucle' : 'General'), isRequestedVideo);
-    const titleSlug = String(payload?.title || 'fondo')
-      .toLowerCase()
-      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 36) || 'fondo';
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), isRequestedVideo ? 45000 : 22000);
-    const resp = await fetch(imgUrl, {
-      headers: { 'User-Agent': 'Vision-ICLVD/1.6' },
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    if (!resp.ok) return { error: `HTTP ${resp.status} al descargar el recurso.` };
-
-    const ct = (resp.headers.get('content-type') || '').toLowerCase();
-    const isVideo = isRequestedVideo || ct.includes('video/');
-    let ext = '.jpg';
-    if (isVideo) {
-      ext = ct.includes('webm') || /\.webm(\?|$)/i.test(imgUrl) ? '.webm' : '.mp4';
-    } else if (ct.includes('png')) {
-      ext = '.png';
-    } else if (ct.includes('webp')) {
-      ext = '.webp';
-    }
-
-    const buf = Buffer.from(await resp.arrayBuffer());
-    if (buf.length < 2048) return { error: 'El archivo descargado parece estar vacío o dañado.' };
-
-    const filename = `${Date.now()}-${titleSlug}${ext}`;
-    const dest = path.join(imagesDir, filename);
-    await fs.promises.writeFile(dest, buf);
-
-    const metadata = (() => {
-      try { return JSON.parse(fs.readFileSync(metadataFile, 'utf8')) || []; } catch { return []; }
-    })();
-    const entry = {
-      filename,
-      path: dest,
-      category,
-      kind: isVideo ? 'video' : 'image',
-      trashed: false,
-      width: Number(payload?.width) || 0,
-      height: Number(payload?.height) || 0,
-      tags: ['online', payload?.source || 'web'],
-    };
-    metadata.unshift(entry);
-    await writeFileAtomic(metadataFile, JSON.stringify(metadata, null, 2));
-    return { ok: true, entry, metadata };
-  } catch (err) {
-    return { error: err?.message || String(err) };
-  }
+// Búsqueda y descarga online en streaming (módulo electron/ipc/onlineMedia.js)
+registerOnlineMediaHandlers({
+  ipcMain,
+  getImagesDir: () => imagesDir,
+  getMetadataFile: () => metadataFile,
+  writeFileAtomic,
+  normalizeMediaCategory,
 });
 
 // Exportar Resumen del Culto / Peticiones de Oración a PDF nativo A4 (usando BrowserWindow oculta + printToPDF)
@@ -1271,15 +757,18 @@ function startMensajesWorker() {
 
   mensajesWorkerStartPromise = new Promise((resolve, reject) => {
     let settled = false;
+    let startTimer = null;
     const finishResolve = () => {
       if (settled) return;
       settled = true;
+      if (startTimer) { clearTimeout(startTimer); startTimer = null; }
       mensajesWorkerReady = true;
       resolve();
     };
     const finishReject = (err) => {
       if (settled) return;
       settled = true;
+      if (startTimer) { clearTimeout(startTimer); startTimer = null; }
       mensajesWorkerReady = false;
       mensajesWorkerStartPromise = null;
       reject(err);
@@ -1332,7 +821,7 @@ function startMensajesWorker() {
     });
 
     // Timeout amplio (25s) porque cargar ~216 MB en SQLite WASM puede tomar varios segundos en equipos de cabina
-    setTimeout(() => {
+    startTimer = setTimeout(() => {
       if (!mensajesWorkerReady && !settled) {
         if (mensajesWorker === worker) {
           try { worker.kill(); } catch {}
@@ -1355,14 +844,17 @@ async function consultarMensajes(op, payload) {
   }
   const id = ++mensajesRequestId;
   return new Promise((resolve, reject) => {
-    mensajesPending.set(id, { resolve, reject });
-    mensajesWorker.postMessage({ type: 'request', id, op, payload });
-    setTimeout(() => {
+    const queryTimer = setTimeout(() => {
       if (mensajesPending.has(id)) {
         mensajesPending.delete(id);
         reject(new Error('Tiempo de espera agotado en la consulta de mensajes.'));
       }
     }, 20000);
+    mensajesPending.set(id, {
+      resolve: (val) => { clearTimeout(queryTimer); resolve(val); },
+      reject: (err) => { clearTimeout(queryTimer); reject(err); },
+    });
+    mensajesWorker.postMessage({ type: 'request', id, op, payload });
   });
 }
 
@@ -1667,203 +1159,11 @@ ipcMain.handle('remote:prayers-clear', () => {
   return { ok: true };
 });
 
-// --- Importador Inteligente en Cascada desde YouTube (1: Subtítulos CC -> 2: Descripción limpia -> 3: Aviso para transcripción/WhatsApp) ---
-function decodeHtmlEntities(str) {
-  return String(str || '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
-}
-
-function cleanYouTubeTitle(raw) {
-  return decodeHtmlEntities(raw)
-    .replace(/\s*-\s*YouTube\s*$/i, '')
-    .replace(/\((?:official|video|lyric|lyrics|letra|audio|live|en vivo|hd|4k)[^)]*\)/gi, '')
-    .replace(/\[(?:official|video|lyric|lyrics|letra|audio|live|en vivo|hd|4k)[^\]]*\]/gi, '')
-    .replace(/\|.*$/, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function formatLinesIntoStanzas(lines) {
-  const cleaned = lines
-    .map((l) => String(l || '').replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim())
-    .filter((l) => l.length > 1 && !/^♪+$/.test(l));
-  const out = [];
-  for (let i = 0; i < cleaned.length; i += 4) {
-    out.push(cleaned.slice(i, i + 4).join('\n'));
-  }
-  return out.join('\n\n');
-}
-
-function parseJsonStringField(html, key) {
-  const marker = `"${key}":"`;
-  const start = html.indexOf(marker);
-  if (start === -1) return '';
-  let i = start + marker.length;
-  let out = '';
-  let escaped = false;
-  while (i < html.length) {
-    const ch = html[i];
-    if (escaped) {
-      out += '\\' + ch;
-      escaped = false;
-    } else if (ch === '\\') {
-      escaped = true;
-    } else if (ch === '"') {
-      break;
-    } else {
-      out += ch;
-    }
-    i += 1;
-  }
-  try {
-    return JSON.parse(`"${out}"`);
-  } catch {
-    return out.replace(/\\n/g, '\n');
-  }
-}
-
-ipcMain.handle('songs/fetch-youtube-lyrics', async (_event, rawInput) => {
-  const input = String(rawInput || '').trim();
-  if (!input) return { ok: false, error: 'Pega un enlace de YouTube o escribe el nombre de la alabanza.' };
-
-  const videoId = extractYouTubeVideoId(input);
-  let detectedTitle = input;
-  let detectedAuthor = '';
-
-  try {
-    if (videoId) {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 9000);
-      let html = '';
-      try {
-        const watchRes = await fetch(`https://www.youtube.com/watch?v=${videoId}&hl=es`, {
-          signal: controller.signal,
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36',
-            'Accept-Language': 'es-ES,es;q=0.9',
-          },
-        });
-        if (watchRes.ok) html = await watchRes.text();
-      } finally {
-        clearTimeout(timeoutId);
-      }
-
-      if (html) {
-        const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
-        if (titleMatch) detectedTitle = cleanYouTubeTitle(titleMatch[1]);
-
-        const authorMatch = html.match(/"ownerChannelName":"([^"]+)"/);
-        if (authorMatch) detectedAuthor = decodeHtmlEntities(authorMatch[1]);
-
-        // PASO 1: Subtítulos / transcripción pública (captionTracks)
-        const tracksMatch = html.match(/"captionTracks":(\[[\s\S]*?\])/);
-        if (tracksMatch) {
-          try {
-            const tracks = JSON.parse(tracksMatch[1]);
-            const track =
-              tracks.find((t) => /^es/i.test(t.languageCode || '') && t.kind !== 'asr') ||
-              tracks.find((t) => /^es/i.test(t.languageCode || '')) ||
-              tracks[0];
-            if (track && track.baseUrl) {
-              const capResp = await fetch(track.baseUrl);
-              if (capResp.ok) {
-                const xml = await capResp.text();
-                const segments = [];
-                const re = /<text[^>]*>([\s\S]*?)<\/text>/g;
-                let m;
-                while ((m = re.exec(xml)) !== null) {
-                  const seg = decodeHtmlEntities(m[1]).replace(/\n/g, ' ').trim();
-                  if (seg) segments.push(seg);
-                }
-                const lyricsFromCaptions = formatLinesIntoStanzas(segments);
-                if (lyricsFromCaptions.length > 40) {
-                  return {
-                    ok: true,
-                    source: 'youtube-cc',
-                    videoId,
-                    title: detectedTitle,
-                    author: detectedAuthor,
-                    lyrics: lyricsFromCaptions,
-                  };
-                }
-              }
-            }
-          } catch { /* continúa a Paso 2 */ }
-        }
-
-        // PASO 2: Letra desde la descripción del video limpiando enlaces y ruido externo
-        const rawDesc = parseJsonStringField(html, 'shortDescription');
-        const descLyrics = extractLyricsFromDescription(rawDesc);
-        if (descLyrics) {
-          return {
-            ok: true,
-            source: 'youtube-description',
-            videoId,
-            title: detectedTitle,
-            author: detectedAuthor,
-            lyrics: descLyrics,
-          };
-        }
-      }
-    }
-
-    // Respaldo opcional ligero por título si el usuario escribió un título sin URL o el video no tenía texto
-    const searchQuery = cleanYouTubeTitle(detectedTitle);
-    if (searchQuery && searchQuery.length >= 3) {
-      try {
-        const ctrl = new AbortController();
-        const tid = setTimeout(() => ctrl.abort(), 5000);
-        try {
-          const lrcResp = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(searchQuery)}`, {
-            signal: ctrl.signal,
-            headers: { 'User-Agent': 'Vision-ICLVD/1.0 (https://github.com/diazguifforfdy/vision-iclvd)' },
-          });
-          if (lrcResp.ok) {
-            const list = await lrcResp.json();
-            const best = Array.isArray(list) ? list.find((item) => item && (item.plainLyrics || item.syncedLyrics)) : null;
-            if (best) {
-              const rawLyrics = best.plainLyrics || String(best.syncedLyrics || '').replace(/\[\d+:\d+(?:\.\d+)?\]\s*/g, '');
-              return {
-                ok: true,
-                source: 'lrclib',
-                videoId: videoId || null,
-                title: best.trackName || searchQuery,
-                author: best.artistName || detectedAuthor,
-                lyrics: rawLyrics.trim(),
-              };
-            }
-          }
-        } finally {
-          clearTimeout(tid);
-        }
-      } catch { /* continúa a Paso 3 */ }
-    }
-
-    // PASO 3: Sin letra disponible — devuelve aviso claro para transcribir audio o pegar/limpiar WhatsApp sin borrar nada
-    return {
-      ok: false,
-      noLyricsFound: true,
-      videoId: videoId || null,
-      title: searchQuery,
-      author: detectedAuthor,
-      error: 'No hay subtítulos ni letra en la descripción de este video. Puedes transcribir el audio sin bloquear la pantalla o pegar/limpiar desde WhatsApp.',
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      noLyricsFound: true,
-      videoId: videoId || null,
-      title: cleanYouTubeTitle(detectedTitle),
-      author: detectedAuthor,
-      error: 'Sin conexión o YouTube no respondió a tiempo. Puedes transcribir un audio local o pegar la letra desde WhatsApp.',
-    };
-  }
+// Importador Inteligente en Cascada desde YouTube (módulo electron/ipc/youtubeLyrics.js)
+registerYouTubeLyricsHandlers({
+  ipcMain,
+  extractYouTubeVideoId,
+  extractLyricsFromDescription,
 });
 
 // Notifica al renderer el estado real (abierta/cerrada) de la ventana del proyector.
@@ -1874,496 +1174,30 @@ function sendProjectorState() {
   }
 }
 
-// Lista los monitores conectados para selector multipantalla
-ipcMain.handle('displays:list', async () => {
-  const primary = screen.getPrimaryDisplay();
-  return screen.getAllDisplays().map((d, idx) => ({
-    id: d.id,
-    label: d.label || (d.id === primary.id ? 'Pantalla Principal' : `Monitor Externo ${idx}`),
-    isPrimary: d.id === primary.id,
-    width: d.bounds.width,
-    height: d.bounds.height,
-    x: d.bounds.x,
-    y: d.bounds.y,
-  }));
+// Control del proyector y enumeración de pantallas (módulo electron/ipc/projector.js)
+registerProjectorHandlers({
+  app,
+  BrowserWindow,
+  screen,
+  ipcMain,
+  rootDir: __dirname,
+  hardenWindowNavigation,
+  getProjectorWindow: () => projectorWindow,
+  setProjectorWindow: (win) => { projectorWindow = win; },
+  getLastProjectorState: () => lastProjectorState,
+  sendProjectorState,
 });
 
-// Abre o reubica la ventana del proyector en el monitor elegido (o externo HDMI, con modo PiP compacto en 1 pantalla)
-async function abrirProyector(displayId = null, allowWindowed = false, windowMode = 'pip') {
-  const displays = screen.getAllDisplays();
-  const primary = screen.getPrimaryDisplay();
-  let target = null;
-  if (displayId != null) {
-    target = displays.find((d) => String(d.id) === String(displayId)) || null;
-  }
-  if (!target) {
-    target = displays.find((d) => d.id !== primary.id) || displays.find((d) => d.bounds.x !== 0 || d.bounds.y !== 0) || null;
-  }
-
-  let windowedMode = false;
-  if (!target) {
-    if (!allowWindowed) {
-      return { error: 'No se detectó un monitor externo (HDMI). Conéctalo o activa la vista en ventana.', noExternal: true };
-    }
-    target = primary;
-    windowedMode = true;
-  }
-
-  const isTargetPrimary = target.id === primary.id;
-  if (isTargetPrimary && !windowedMode && displays.length === 1) {
-    windowedMode = true;
-  }
-
-  const usePip = windowedMode && windowMode === 'pip';
-  const work = target.workArea || target.bounds;
-  const winW = usePip ? Math.min(560, Math.round(work.width * 0.36)) : (windowedMode ? Math.min(1120, Math.round(work.width * 0.68)) : target.bounds.width);
-  const winH = usePip ? Math.round((winW * 9) / 16) : (windowedMode ? Math.round((winW * 9) / 16) : target.bounds.height);
-
-  if (!projectorWindow || projectorWindow.isDestroyed()) {
-    projectorWindow = new BrowserWindow({
-      width: winW,
-      height: winH,
-      title: 'Vision ICLVD - Proyector',
-      autoHideMenuBar: true,
-      backgroundColor: '#000000',
-      alwaysOnTop: usePip,
-      icon: path.join(__dirname, "build", "icon.png"),
-      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'preload.js') },
-    });
-
-    // Sincroniza el estado cuando la ventana del proyector se cierre (por cualquier vía)
-    projectorWindow.on('closed', () => {
-      projectorWindow = null;
-      sendProjectorState();
-    });
-
-    // Permite alternar pantalla completa con F11 o salir con Escape en modo ventana
-    projectorWindow.webContents?.on('before-input-event', (event, input) => {
-      if (input.type === 'keyDown' && input.key === 'F11') {
-        event.preventDefault();
-        if (projectorWindow && !projectorWindow.isDestroyed()) {
-          projectorWindow.setFullScreen(!projectorWindow.isFullScreen());
-        }
-      } else if (input.type === 'keyDown' && input.key === 'Escape') {
-        if (projectorWindow && !projectorWindow.isDestroyed() && projectorWindow.isFullScreen()) {
-          projectorWindow.setFullScreen(false);
-        }
-      }
-    });
-
-    // Reenvía el estado actual (EN VIVO) cuando el proyector termine de cargar
-    projectorWindow.webContents?.on('did-finish-load', () => {
-      if (lastProjectorState) {
-        setTimeout(() => {
-          if (projectorWindow && !projectorWindow.isDestroyed()) {
-            projectorWindow.webContents.send('sync-projector', lastProjectorState);
-          }
-        }, 200);
-      }
-    });
-
-    if (app.isPackaged) {
-      const projDist = path.join(__dirname, 'dist', 'index.html');
-      if (fs.existsSync(projDist)) projectorWindow.loadFile(projDist, { hash: '/projector' });
-    } else {
-      let ok = false;
-      const devPortFile = path.join(__dirname, '.dev_port');
-      if (fs.existsSync(devPortFile)) {
-        try {
-          const p = Number(fs.readFileSync(devPortFile, 'utf8').trim());
-          if (!Number.isNaN(p)) {
-            try { await projectorWindow.loadURL(`http://127.0.0.1:${p}/#/projector`); ok = true; } catch (e) {}
-          }
-        } catch (e) {}
-      }
-      for (let p = 5173; p <= 5199 && !ok; p++) {
-        try { await projectorWindow.loadURL(`http://127.0.0.1:${p}/#/projector`); ok = true; } catch (e) {}
-      }
-      if (!ok) {
-        const projDist = path.join(__dirname, 'dist', 'index.html');
-        if (fs.existsSync(projDist)) projectorWindow.loadFile(projDist, { hash: '/projector' });
-      }
-    }
-  }
-
-  if (windowedMode) {
-    projectorWindow.setFullScreen(false);
-    projectorWindow.setAlwaysOnTop(usePip);
-    if (usePip) {
-      // Esquina inferior derecha para no tapar la consola del operador
-      const x = Math.max(work.x, work.x + work.width - winW - 20);
-      const y = Math.max(work.y, work.y + work.height - winH - 20);
-      projectorWindow.setBounds({ x, y, width: winW, height: winH });
-    } else {
-      projectorWindow.setSize(winW, winH);
-      projectorWindow.center();
-    }
-  } else {
-    projectorWindow.setAlwaysOnTop(false);
-    projectorWindow.setBounds({ x: target.bounds.x, y: target.bounds.y, width: target.bounds.width, height: target.bounds.height });
-    projectorWindow.setFullScreen(true);
-  }
-  projectorWindow.focus();
-  sendProjectorState();
-  return { ok: true, windowed: windowedMode, pip: usePip, displayId: target.id };
-}
-
-ipcMain.handle('projector-open', async (_event, opts) => {
-  try {
-    const displayId = opts && typeof opts === 'object' ? opts.displayId : null;
-    const allowWindowed = Boolean(opts && typeof opts === 'object' && opts.allowWindowed);
-    const windowMode = (opts && typeof opts === 'object' && opts.windowMode) || 'pip';
-    return await abrirProyector(displayId, allowWindowed, windowMode);
-  } catch (err) {
-    return { error: err.message || String(err) };
-  }
+// Auto-updater (módulo electron/ipc/updater.js)
+const updaterController = createUpdaterController({
+  app,
+  ipcMain,
+  autoUpdater,
+  shell,
+  Notification,
+  rootDir: __dirname,
+  getMainWindow: () => mainWindow,
 });
-
-ipcMain.handle('projector:close', async () => {
-  try {
-    if (projectorWindow && !projectorWindow.isDestroyed()) {
-      projectorWindow.close(); // dispara 'closed' -> sendProjectorState()
-    } else {
-      sendProjectorState();
-    }
-    return { ok: true };
-  } catch (err) {
-    return { error: err.message || String(err) };
-  }
-});
-
-ipcMain.handle('projector:status', async () => {
-  return { open: !!(projectorWindow && !projectorWindow.isDestroyed()) };
-});
-
-ipcMain.handle('projector:toggle-fullscreen', async () => {
-  try {
-    if (projectorWindow && !projectorWindow.isDestroyed()) {
-      projectorWindow.setFullScreen(!projectorWindow.isFullScreen());
-      return { fullscreen: projectorWindow.isFullScreen() };
-    }
-    return { error: 'El proyector no está abierto.' };
-  } catch (err) {
-    return { error: err.message || String(err) };
-  }
-});
-
-ipcMain.handle('projector:set-always-on-top', async (_event, flag) => {
-  try {
-    if (projectorWindow && !projectorWindow.isDestroyed()) {
-      projectorWindow.setAlwaysOnTop(Boolean(flag));
-      return { ok: true, alwaysOnTop: projectorWindow.isAlwaysOnTop() };
-    }
-    return { error: 'El proyector no está abierto.' };
-  } catch (err) {
-    return { error: err.message || String(err) };
-  }
-});
-
-// --- Auto-updater (electron-updater + respaldo https://vision-iclvd.vercel.app/version.json) ---
-// Verifica automáticamente al iniciar, periódicamente cada 15 min y al reconectar WiFi.
-// Descarga controlada por el operador (autoDownload=false) para no interrumpir el servicio en vivo.
-const GITHUB_OWNER = 'diazguifforfdy';
-const GITHUB_REPO = 'vision-iclvd';
-const WEBSITE_BASE_URL = 'https://vision-iclvd.vercel.app';
-const WEBSITE_VERSION_URL = `${WEBSITE_BASE_URL}/version.json`;
-let updaterChecking = false;
-let lastAvailableUpdate = null;
-let lastDesktopNotifiedVersion = null;
-let updaterPollTimer = null;
-
-function sendUpdater(channel, payload) {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send(channel, payload);
-  }
-}
-
-function compareSemver(a, b) {
-  const pa = String(a || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
-  const pb = String(b || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
-  for (let i = 0; i < 3; i += 1) {
-    if ((pa[i] || 0) > (pb[i] || 0)) return 1;
-    if ((pa[i] || 0) < (pb[i] || 0)) return -1;
-  }
-  return 0;
-}
-
-function pickPlatformDownloadUrl(downloads, fallbackUrl) {
-  const map = downloads && typeof downloads === 'object' ? downloads : {};
-  if (process.platform === 'win32' && map.win) return String(map.win);
-  if (process.platform === 'darwin' && map.mac) return String(map.mac);
-  if (process.platform === 'linux' && map.linux) return String(map.linux);
-  return String(fallbackUrl || map.page || `${WEBSITE_BASE_URL}/`);
-}
-
-async function fetchWebsiteVersionManifest() {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6000);
-  try {
-    const url = `${WEBSITE_VERSION_URL}?t=${Date.now()}`;
-    const resp = await fetch(url, {
-      headers: {
-        Accept: 'application/json',
-        'Cache-Control': 'no-cache',
-        Pragma: 'no-cache',
-        'User-Agent': 'Vision-ICLVD-Updater',
-      },
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    if (!resp.ok) return null;
-    const data = await resp.json();
-    const version = String(data?.version || data?.tag || '').replace(/^v/i, '').trim();
-    if (!version) return null;
-    return {
-      version,
-      releaseName: String(data.releaseName || `Vision ICLVD v${version}`),
-      releaseDate: data.releaseDate || null,
-      releaseNotesText: String(data.releaseNotes || '').trim(),
-      downloadUrl: pickPlatformDownloadUrl(data.downloads, data.downloadUrl),
-      pageUrl: String(data.downloads?.page || data.downloadUrl || `${WEBSITE_BASE_URL}/`),
-      source: 'vercel',
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function fetchGitHubReleaseNotes(version) {
-  const tag = String(version || '').startsWith('v') ? version : `v${version}`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6000);
-  try {
-    const resp = await fetch(
-      `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/tags/${encodeURIComponent(tag)}`,
-      {
-        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Vision-ICLVD-Updater' },
-        signal: controller.signal,
-      }
-    );
-    if (!resp.ok) return '';
-    const json = await resp.json();
-    return String(json.body || '').trim();
-  } catch {
-    return '';
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function notifyUpdateAvailable(enriched) {
-  if (!enriched || !enriched.version) return;
-  lastAvailableUpdate = enriched;
-  sendUpdater('updater:available', enriched);
-
-  // Notificación nativa del sistema operativo (una sola vez por versión nueva detectada)
-  if (lastDesktopNotifiedVersion !== enriched.version && Notification.isSupported()) {
-    lastDesktopNotifiedVersion = enriched.version;
-    try {
-      const notif = new Notification({
-        title: `Vision ICLVD v${enriched.version} disponible`,
-        body: 'Hay nuevas mejoras listas para instalar. Haz clic para ver qué hay de nuevo y descargar.',
-        icon: path.join(__dirname, 'build', 'icon.png'),
-      });
-      notif.on('click', () => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          if (mainWindow.isMinimized()) mainWindow.restore();
-          mainWindow.show();
-          mainWindow.focus();
-          sendUpdater('updater:available', enriched);
-        }
-      });
-      notif.show();
-    } catch (err) {
-      console.warn('[updater] no se pudo mostrar notificación nativa:', err?.message || err);
-    }
-  }
-}
-
-if (app.isPackaged) {
-  autoUpdater.autoDownload = false;
-  autoUpdater.autoInstallOnAppQuit = true;
-}
-
-autoUpdater.on('update-available', async (info) => {
-  const version = info?.version || '';
-  let releaseNotesText = '';
-
-  // Prioriza las notas en Markdown directo de GitHub para mostrarlas limpias y completas
-  if (version) {
-    releaseNotesText = await fetchGitHubReleaseNotes(version);
-  }
-  if (!releaseNotesText && info?.releaseNotes) {
-    if (Array.isArray(info.releaseNotes)) {
-      releaseNotesText = info.releaseNotes.map((r) => (typeof r === 'string' ? r : r?.note || '')).filter(Boolean).join('\n\n');
-    } else {
-      releaseNotesText = String(info.releaseNotes);
-    }
-  }
-
-  notifyUpdateAvailable({
-    version,
-    currentVersion: app.getVersion(),
-    releaseName: info?.releaseName || `Vision ICLVD v${version}`,
-    releaseDate: info?.releaseDate || null,
-    releaseNotes: info?.releaseNotes || '',
-    releaseNotesText,
-    downloadUrl: `${WEBSITE_BASE_URL}/`,
-    source: 'github',
-  });
-});
-
-autoUpdater.on('download-progress', (p) => sendUpdater('updater:progress', p));
-autoUpdater.on('update-downloaded', (info) => {
-  sendUpdater('updater:downloaded', {
-    version: info?.version || lastAvailableUpdate?.version || '',
-    releaseNotesText: lastAvailableUpdate?.releaseNotesText || '',
-  });
-});
-
-// Los errores del updater (sin internet, 404 temporal) se registran en consola
-// pero NUNCA interrumpen la cabina con banners de error crudo.
-autoUpdater.on('error', (err) => {
-  console.error('[updater]', err && err.message ? err.message : err);
-});
-
-async function checkWebsiteUpdateFallback() {
-  const currentVer = app.getVersion();
-  const manifest = await fetchWebsiteVersionManifest();
-  if (!manifest || compareSemver(manifest.version, currentVer) <= 0) {
-    return null;
-  }
-  const enriched = {
-    version: manifest.version,
-    currentVersion: currentVer,
-    releaseName: manifest.releaseName,
-    releaseDate: manifest.releaseDate,
-    releaseNotes: manifest.releaseNotesText,
-    releaseNotesText: manifest.releaseNotesText,
-    downloadUrl: manifest.downloadUrl,
-    pageUrl: manifest.pageUrl,
-    source: 'vercel',
-  };
-  notifyUpdateAvailable(enriched);
-  return enriched;
-}
-
-async function checkUpdatesSilently() {
-  if (!app.isPackaged || updaterChecking) return false;
-  updaterChecking = true;
-  try {
-    let foundViaUpdater = false;
-    try {
-      const result = await autoUpdater.checkForUpdates();
-      const remoteVer = result?.updateInfo?.version || null;
-      if (remoteVer && compareSemver(remoteVer, app.getVersion()) > 0) {
-        foundViaUpdater = true;
-      }
-    } catch { /* fallback a manifest web */ }
-
-    if (!foundViaUpdater) {
-      await checkWebsiteUpdateFallback();
-    }
-    return true;
-  } catch {
-    return false;
-  } finally {
-    updaterChecking = false;
-  }
-}
-
-ipcMain.handle('updater:check', async () => {
-  const currentVer = app.getVersion();
-  if (!app.isPackaged) {
-    const manifest = await fetchWebsiteVersionManifest();
-    const available = Boolean(manifest && compareSemver(manifest.version, currentVer) > 0);
-    return {
-      ok: true,
-      available,
-      upToDate: !available,
-      version: manifest?.version || currentVer,
-      currentVersion: currentVer,
-      downloadUrl: manifest?.downloadUrl || `${WEBSITE_BASE_URL}/`,
-      devMode: true,
-    };
-  }
-  try {
-    let remoteVer = null;
-    let available = false;
-    try {
-      const result = await autoUpdater.checkForUpdates();
-      remoteVer = result?.updateInfo?.version || null;
-      available = Boolean(remoteVer && compareSemver(remoteVer, currentVer) > 0);
-    } catch { /* fallback a Vercel */ }
-
-    if (!available) {
-      const webUpdate = await checkWebsiteUpdateFallback();
-      if (webUpdate) {
-        return {
-          ok: true,
-          available: true,
-          upToDate: false,
-          version: webUpdate.version,
-          currentVersion: currentVer,
-          downloadUrl: webUpdate.downloadUrl,
-          source: 'vercel',
-        };
-      }
-    }
-
-    return {
-      ok: true,
-      available,
-      upToDate: !available,
-      version: remoteVer || currentVer,
-      currentVersion: currentVer,
-      downloadUrl: lastAvailableUpdate?.downloadUrl || `${WEBSITE_BASE_URL}/`,
-    };
-  } catch {
-    return { error: 'No se pudo consultar actualizaciones (revisa tu conexión a Internet)' };
-  }
-});
-
-ipcMain.handle('updater:check-silent', async () => {
-  await checkUpdatesSilently();
-  return { ok: true, update: lastAvailableUpdate };
-});
-
-ipcMain.handle('updater:download', async () => {
-  if (lastAvailableUpdate?.source === 'vercel' && lastAvailableUpdate?.downloadUrl) {
-    try {
-      await shell.openExternal(lastAvailableUpdate.downloadUrl);
-      return { ok: true, openedExternal: true, url: lastAvailableUpdate.downloadUrl };
-    } catch (err) {
-      return { error: err.message || String(err) };
-    }
-  }
-  try {
-    await autoUpdater.downloadUpdate();
-    return { ok: true };
-  } catch (err) {
-    const fallbackUrl = lastAvailableUpdate?.downloadUrl || `${WEBSITE_BASE_URL}/`;
-    try {
-      await shell.openExternal(fallbackUrl);
-      return { ok: true, openedExternal: true, url: fallbackUrl };
-    } catch {
-      return { error: err.message || String(err) };
-    }
-  }
-});
-
-ipcMain.handle('updater:install', () => {
-  try {
-    autoUpdater.quitAndInstall();
-    return { ok: true };
-  } catch (err) {
-    return { error: err.message || String(err) };
-  }
-});
-
-ipcMain.handle('app:version', () => app.getVersion());
 
 // --- Portabilidad: exportar/importar la Lista de Culto (setlist) y abrir carpeta de datos ---
 ipcMain.handle('setlist/save', async (event, data) => {
@@ -2543,88 +1377,18 @@ ipcMain.handle('audio/save-recording', async (_event, payload) => {
 });
 
 // --- Portabilidad: exportar/restaurar respaldo .zip de la biblioteca del usuario ---
-ipcMain.handle('backup/export', async () => {
-  try {
-    const res = await dialog.showSaveDialog(mainWindow, {
-      title: 'Exportar Respaldo',
-      defaultPath: `vision-iclvd-respaldo-${new Date().toISOString().slice(0, 10)}.zip`,
-      filters: [{ name: 'Respaldo Vision ICLVD (*.zip)', extensions: ['zip'] }]
-    });
-    if (res.canceled || !res.filePath) return { canceled: true };
-
-    const zip = new AdmZip();
-    if (fs.existsSync(songsFile)) zip.addLocalFile(songsFile);
-    if (fs.existsSync(foldersFile)) zip.addLocalFile(foldersFile);
-    if (fs.existsSync(imagesDir)) zip.addLocalFolder(imagesDir, 'images');
-    zip.writeZip(res.filePath);
-    return { canceled: false, filePath: res.filePath };
-  } catch (err) {
-    return { error: err.message || String(err) };
-  }
-});
-
-ipcMain.handle('backup/import', async () => {
-  try {
-    const res = await dialog.showOpenDialog(mainWindow, {
-      title: 'Restaurar Respaldo',
-      properties: ['openFile'],
-      filters: [{ name: 'Respaldo Vision ICLVD (*.zip)', extensions: ['zip'] }]
-    });
-    if (res.canceled || !res.filePaths.length) return { canceled: true };
-
-    const zip = new AdmZip(res.filePaths[0]);
-    const tmp = path.resolve(userDataRoot, '_restore_tmp_' + Date.now());
-    await fs.promises.mkdir(tmp, { recursive: true });
-    try {
-      // Extracción segura contra Zip Slip: valida cada entrada antes de escribirla
-      for (const entry of zip.getEntries()) {
-        if (entry.isDirectory) continue;
-        const normalizedName = entry.entryName.replace(/\\/g, '/').replace(/^\/+/, '');
-        const resolvedDest = path.resolve(tmp, normalizedName);
-        if (!resolvedDest.startsWith(tmp + path.sep)) {
-          throw new Error(`Archivo sospechoso detectado en el respaldo: ${entry.entryName}`);
-        }
-        await fs.promises.mkdir(path.dirname(resolvedDest), { recursive: true });
-        await fs.promises.writeFile(resolvedDest, entry.getData());
-      }
-
-      const tmpSongs = path.join(tmp, 'songs.json');
-      if (fs.existsSync(tmpSongs)) {
-        const rawSongs = await fs.promises.readFile(tmpSongs, 'utf8');
-        JSON.parse(rawSongs); // valida JSON íntegro antes de sobreescribir
-        await writeFileAtomic(songsFile, rawSongs);
-      }
-
-      const tmpFolders = path.join(tmp, 'folders.json');
-      if (fs.existsSync(tmpFolders)) {
-        const rawFolders = await fs.promises.readFile(tmpFolders, 'utf8');
-        JSON.parse(rawFolders);
-        await writeFileAtomic(foldersFile, rawFolders);
-      }
-
-      const tmpImages = path.join(tmp, 'images');
-      if (fs.existsSync(tmpImages)) {
-        await fs.promises.mkdir(imagesDir, { recursive: true });
-        const entries = await fs.promises.readdir(tmpImages);
-        for (const f of entries) {
-          const safe = path.basename(f);
-          const ext = path.extname(safe).toLowerCase();
-          if (safe !== 'images.json' && !ALLOWED_IMAGE_EXTS.has(ext)) continue;
-          const src = path.join(tmpImages, safe);
-          const dst = path.join(imagesDir, safe);
-          const stat = await fs.promises.stat(src);
-          if (stat.isFile()) {
-            await fs.promises.copyFile(src, dst);
-          }
-        }
-      }
-    } finally {
-      await fs.promises.rm(tmp, { recursive: true, force: true });
-    }
-    return { canceled: false };
-  } catch (err) {
-    return { error: err.message || String(err) };
-  }
+// Portabilidad: exportar/restaurar respaldo .zip (módulo electron/ipc/backup.js)
+registerBackupHandlers({
+  ipcMain,
+  dialog,
+  AdmZip,
+  getMainWindow: () => mainWindow,
+  getUserDataRoot: () => userDataRoot,
+  getImagesDir: () => imagesDir,
+  getSongsFile: () => songsFile,
+  getFoldersFile: () => foldersFile,
+  writeFileAtomic,
+  ALLOWED_IMAGE_EXTS,
 });
 
 app.whenReady().then(() => {
@@ -2651,28 +1415,11 @@ app.whenReady().then(() => {
 
   registerImageProtocol();
   createWindows();
-
-  // Verifica actualizaciones automáticamente al iniciar (con reintento si el WiFi tarda en conectar)
-  // y cada 15 minutos en segundo plano sin que el operador tenga que pulsar ningún botón.
-  if (app.isPackaged) {
-    setTimeout(async () => {
-      const ok = await checkUpdatesSilently();
-      if (!ok) {
-        setTimeout(() => { checkUpdatesSilently().catch(() => {}); }, 25000);
-      }
-    }, 4000);
-
-    updaterPollTimer = setInterval(() => {
-      checkUpdatesSilently().catch(() => {});
-    }, 15 * 60 * 1000);
-  }
+  updaterController.startPolling();
 });
 
 app.on('before-quit', () => {
-  if (updaterPollTimer) {
-    clearInterval(updaterPollTimer);
-    updaterPollTimer = null;
-  }
+  updaterController.stopPolling();
   stopMensajesWorker();
   remoteServer.stop().catch(() => {});
 });
