@@ -18,6 +18,7 @@ const { registerYouTubeLyricsHandlers } = require('./electron/ipc/youtubeLyrics'
 const { registerProjectorHandlers } = require('./electron/ipc/projector');
 const { createUpdaterController } = require('./electron/ipc/updater');
 const { registerBackupHandlers } = require('./electron/ipc/backup');
+const { registerAiAssistantHandlers } = require('./electron/ipc/aiAssistant');
 
 // Conserva la carpeta de datos del usuario (canciones, imágenes, configuración)
 // aunque la app se renombró de "Proyektor ICLVD" a "Vision ICLVD".
@@ -1292,62 +1293,8 @@ ipcMain.handle('bible/import-english', async () => {
   }
 });
 
-// --- Transcripción de Audio del Sermón (Whisper Local Offline o API compatible OpenAI/Groq) ---
-ipcMain.handle('audio/transcribe', async (_event, payload) => {
-  try {
-    const { audioBytes, mimeType, endpoint, apiKey, model, language } = payload || {};
-    if (!endpoint || !/^https?:\/\//i.test(String(endpoint))) {
-      return { error: 'URL de servidor Whisper no válida.' };
-    }
-    if (!audioBytes || !audioBytes.length) {
-      return { text: '' };
-    }
-
-    const buffer = Buffer.from(audioBytes);
-    const ext = String(mimeType || '').includes('wav') ? 'wav' : 'webm';
-    const blob = new Blob([buffer], { type: mimeType || 'audio/webm' });
-
-    const form = new FormData();
-    form.append('file', blob, `chunk.${ext}`);
-    if (model) form.append('model', String(model));
-    if (language && language !== 'auto') form.append('language', String(language));
-    form.append('response_format', 'json');
-
-    const headers = {};
-    if (apiKey && String(apiKey).trim()) {
-      headers.Authorization = `Bearer ${String(apiKey).trim()}`;
-    }
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
-    let resp;
-    try {
-      resp = await fetch(String(endpoint), {
-        method: 'POST',
-        headers,
-        body: form,
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-
-    if (!resp.ok) {
-      const detail = await resp.text().catch(() => '');
-      return { error: `Error STT (${resp.status}): ${detail.slice(0, 180)}` };
-    }
-
-    const contentType = resp.headers.get('content-type') || '';
-    if (contentType.includes('application/json')) {
-      const json = await resp.json();
-      return { ok: true, text: String(json.text || json.transcript || '').trim() };
-    }
-    const text = await resp.text();
-    return { ok: true, text: String(text || '').trim() };
-  } catch (err) {
-    return { error: err?.name === 'AbortError' ? 'Tiempo de espera agotado en transcripción.' : (err.message || String(err)) };
-  }
-});
+// --- Transcripción híbrida Cloud Whisper (con glosario bíblico) + Resumen Inteligente con IA ---
+registerAiAssistantHandlers({ ipcMain });
 
 // --- Grabadora de Audio del Culto por Partes (guardar archivo listo para WhatsApp) ---
 ipcMain.handle('audio/save-recording', async (_event, payload) => {

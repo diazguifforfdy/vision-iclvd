@@ -100,8 +100,8 @@ if (typeof self !== 'undefined') {
       }
 
       const transcriber = await getTranscriber(model);
-      // Limita tokens generados según duración real del clip para evitar bucles largos del decodificador
-      const maxNewTokens = Math.min(76, Math.max(18, Math.ceil(audioDurationSec * 11)));
+      // Limita tokens generados según duración real del clip sin cortar habla rápida en español
+      const maxNewTokens = Math.min(180, Math.max(32, Math.ceil(audioDurationSec * 15)));
 
       const result = await transcriber(pcm, {
         language: language === 'en' ? 'english' : 'spanish',

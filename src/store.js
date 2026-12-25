@@ -414,15 +414,31 @@ export const useStore = create((set) => ({
   bitacoraCulto: savedBitacora,
 
   agregarTranscripcionBitacora: (texto) => set((state) => {
-    const clean = String(texto || '').trim();
-    if (!clean || clean.length < 12) return {};
+    const clean = String(texto || '').replace(/\s+/g, ' ').trim();
+    if (!clean || clean.length < 2) return {};
     const prev = state.bitacoraCulto.transcripciones || [];
-    if (prev.length > 0 && prev[prev.length - 1].texto === clean) return {};
     const now = Date.now();
-    const transcripciones = [
-      ...prev,
-      { id: `${now}-${Math.random().toString(36).slice(2, 5)}`, ts: now, hora: new Date(now).toTimeString().slice(0, 5), texto: clean },
-    ].slice(-120);
+    const hora = new Date(now).toTimeString().slice(0, 5);
+    const last = prev[prev.length - 1];
+
+    // Evita repetir el mismo fragmento consecutivo
+    if (last && (last.texto === clean || last.texto.endsWith(clean))) return {};
+
+    let transcripciones;
+    // Une fragmentos consecutivos del mismo minuto en un párrafo continuo
+    if (last && last.hora === hora && last.texto.length < 900) {
+      const merged = `${last.texto} ${clean}`.replace(/\s+/g, ' ').trim();
+      transcripciones = [
+        ...prev.slice(0, -1),
+        { ...last, ts: now, texto: merged },
+      ];
+    } else {
+      transcripciones = [
+        ...prev,
+        { id: `${now}-${Math.random().toString(36).slice(2, 5)}`, ts: now, hora, texto: clean },
+      ].slice(-240);
+    }
+
     const bitacoraCulto = { ...state.bitacoraCulto, transcripciones };
     guardarJson(BITACORA_KEY, bitacoraCulto);
     return { bitacoraCulto };

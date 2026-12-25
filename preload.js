@@ -82,6 +82,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // ---------- Asistente de audio y Grabadora del Culto por Partes ----------
   transcribeAudio: (payload) => ipcRenderer.invoke('audio/transcribe', payload),
+  summarizeSermon: (payload) => ipcRenderer.invoke('ai/summarize-sermon', payload),
   saveAudioRecording: (payload) => ipcRenderer.invoke('audio/save-recording', payload),
 
   // ---------- Portabilidad: exportar/importar Lista de Culto y respaldos ----------

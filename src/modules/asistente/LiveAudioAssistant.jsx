@@ -27,19 +27,19 @@ export const AUDIO_PROFILES = {
     id: 'voz',
     label: '🎙️ Voz / Predicación',
     shortLabel: 'Voz (Sin ruido)',
-    desc: 'Supresión de ruido + filtro vocal (95–7600 Hz) + compresor de voz y corte rápido de citas (0.9s–2.3s).',
+    desc: 'Supresión de ruido + filtro vocal (95–7600 Hz) + compresor de voz y ventanas continuas (2.2s–6.0s).',
     noiseSuppression: true,
     echoCancellation: true,
     autoGainControl: true,
     highpassHz: 95,
     lowpassHz: 7600,
     compressor: true,
-    minMs: 900,
-    maxMs: 2300,
-    overlapMs: 260,
-    silenceThreshold: 3.8,
-    silenceTicksNeeded: 2,
-    vadEnergyPeak: 2.8,
+    minMs: 2200,
+    maxMs: 6000,
+    overlapMs: 320,
+    silenceThreshold: 2.8,
+    silenceTicksNeeded: 4,
+    vadEnergyPeak: 1.8,
   },
   mixto: {
     id: 'mixto',
@@ -52,9 +52,9 @@ export const AUDIO_PROFILES = {
     highpassHz: 0,
     lowpassHz: 0,
     compressor: false,
-    minMs: 1650,
-    maxMs: 3400,
-    overlapMs: 320,
+    minMs: 2600,
+    maxMs: 7000,
+    overlapMs: 360,
     silenceThreshold: 2.2,
     silenceTicksNeeded: 3,
     vadEnergyPeak: 2.0,
@@ -335,9 +335,12 @@ export default function LiveAudioAssistant({
   const pcmTailRef = useRef(null);
   const pcmStartAtRef = useRef(0);
   const pcmSilenceTicksRef = useRef(0);
-  const queuedPcmRef = useRef(null);
+  const queuedPcmRef = useRef([]);
   const avgRtfRef = useRef(0);
   const slowRtfStreakRef = useRef(0);
+  const cloudFailStreakRef = useRef(0);
+  const cloudFallbackActiveRef = useRef(false);
+  const captureNodeRef = useRef(null);
   const rafRef = useRef(null);
   const speechRef = useRef(null);
   const recorderCheckRef = useRef(null);
@@ -856,8 +859,11 @@ export default function LiveAudioAssistant({
       const trimmed = trimSilence16k(pcmFloat32);
       if (!trimmed || trimmed.length < 3600) return;
       if (localBusyRef.current) {
-        // Mantiene el último segmento pendiente sin apilar cola infinita en equipos básicos
-        queuedPcmRef.current = trimmed;
+        // Cola FIFO acotada (máx 10 segmentos) para no perder frases en discurso continuo
+        if (!Array.isArray(queuedPcmRef.current)) queuedPcmRef.current = [];
+        if (queuedPcmRef.current.length < 10) {
+          queuedPcmRef.current.push(trimmed);
+        }
         return;
       }
       localBusyRef.current = true;
@@ -888,13 +894,16 @@ export default function LiveAudioAssistant({
 
           const chunk = normalizeCopilotTranscript(res.text);
           if (chunk) {
-            setTranscript((prev) => `${prev} ${chunk}`.trim().slice(-2400));
+            setTranscript((prev) => `${prev} ${chunk}`.trim().slice(-20000));
             setCapturedCount((c) => c + 1);
             onTranscriptChunk?.(chunk);
           }
           setStatusText(`Escuchando (${prof.shortLabel})`);
-          nextPcm = queuedPcmRef.current;
-          queuedPcmRef.current = null;
+          if (Array.isArray(queuedPcmRef.current) && queuedPcmRef.current.length > 0) {
+            nextPcm = queuedPcmRef.current.shift();
+          } else {
+            nextPcm = null;
+          }
         }
       } catch (err) {
         setStatusText(err?.message || 'Error al procesar audio local');
@@ -1029,18 +1038,41 @@ export default function LiveAudioAssistant({
               language,
             });
             if (res && res.ok && res.text) {
+              cloudFailStreakRef.current = 0;
               const chunk = normalizeCopilotTranscript(res.text);
               if (chunk) {
-                setTranscript((prev) => `${prev} ${chunk}`.trim().slice(-2400));
+                setTranscript((prev) => `${prev} ${chunk}`.trim().slice(-20000));
                 setCapturedCount((c) => c + 1);
                 onTranscriptChunk?.(chunk);
               }
               setStatusText(`Escuchando (${prof.shortLabel} · Cloud)`);
             } else if (res && res.error) {
+              cloudFailStreakRef.current += 1;
+              if (
+                res.shouldFallback &&
+                cloudFailStreakRef.current >= 2 &&
+                !cloudFallbackActiveRef.current &&
+                audioCtxRef.current &&
+                captureNodeRef.current &&
+                listeningRef.current
+              ) {
+                cloudFallbackActiveRef.current = true;
+                try { activeRecorderRef.current?.stop(); } catch { /* ignore */ }
+                activeRecorderRef.current = null;
+                if (recorderCheckRef.current) {
+                  clearInterval(recorderCheckRef.current);
+                  recorderCheckRef.current = null;
+                }
+                setStatusText('Cloud sin señal · usando Whisper Local (respaldo automático)');
+                onNotify?.('Sin conexión Cloud: cambiado automáticamente a Whisper Local para no detener el culto.');
+                startDirectPcmLoop(audioCtxRef.current, captureNodeRef.current, audioProfile);
+                return;
+              }
               setStatusText(res.error);
             }
           }
         } catch (err) {
+          cloudFailStreakRef.current += 1;
           setStatusText(err?.message || 'Error al procesar audio');
         }
       };
@@ -1060,7 +1092,7 @@ export default function LiveAudioAssistant({
     };
 
     launchSegment();
-  }, [audioProfile, whisperEndpoint, whisperApiKey, whisperModel, language, onTranscriptChunk]);
+  }, [audioProfile, whisperEndpoint, whisperApiKey, whisperModel, language, onTranscriptChunk, onNotify, startDirectPcmLoop]);
 
   // Motor Web Speech opcional
   const startWebSpeech = useCallback(() => {
@@ -1089,7 +1121,7 @@ export default function LiveAudioAssistant({
       if (finals.trim()) {
         const cleanFinal = normalizeCopilotTranscript(finals);
         setInterimText('');
-        setTranscript((prev) => `${prev} ${cleanFinal}`.trim().slice(-2400));
+        setTranscript((prev) => `${prev} ${cleanFinal}`.trim().slice(-20000));
         setCapturedCount((c) => c + 1);
         onTranscriptChunk?.(cleanFinal);
       }
@@ -1216,6 +1248,10 @@ export default function LiveAudioAssistant({
       };
       rafRef.current = requestAnimationFrame(tick);
 
+      captureNodeRef.current = captureNode;
+      cloudFailStreakRef.current = 0;
+      cloudFallbackActiveRef.current = false;
+
       if (sttMode === 'local-ia') {
         startDirectPcmLoop(ctx, captureNode, activeProfId);
       } else if (sttMode === 'whisper') {
@@ -1279,7 +1315,7 @@ export default function LiveAudioAssistant({
     const val = manualInput.trim();
     if (!val) return;
     const clean = normalizeCopilotTranscript(val);
-    setTranscript((prev) => `${prev} ${clean}`.trim().slice(-2400));
+    setTranscript((prev) => `${prev} ${clean}`.trim().slice(-20000));
     setCapturedCount((c) => c + 1);
     onTranscriptChunk?.(clean);
     setManualInput('');

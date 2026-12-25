@@ -40,6 +40,53 @@ export default function ResumenCultoModal({ onClose, onNotify }) {
 
   const [exporting, setExporting] = useState(false);
   const [copiedWa, setCopiedWa] = useState(false);
+  const [generatingAi, setGeneratingAi] = useState(false);
+  const [aiError, setAiError] = useState('');
+
+  const handleGenerateAiSummary = async () => {
+    setAiError('');
+    if (!window.electronAPI?.summarizeSermon) {
+      setAiError('El resumen con IA requiere ejecutar Vision ICLVD en la app de escritorio.');
+      return;
+    }
+    let cfg = {};
+    try {
+      cfg = JSON.parse(localStorage.getItem('iclvd_live_audio_cfg_v1') || '{}') || {};
+    } catch {
+      cfg = {};
+    }
+    const apiKey = String(cfg.whisperApiKey || '').trim();
+    if (!apiKey) {
+      setAiError('Configura tu clave API (Groq u OpenAI) en el Asistente de Audio para usar el Resumen con IA.');
+      return;
+    }
+
+    setGeneratingAi(true);
+    try {
+      const res = await window.electronAPI.summarizeSermon({
+        endpoint: cfg.whisperEndpoint || 'https://api.groq.com/openai/v1/audio/transcriptions',
+        apiKey,
+        nombreServicio,
+        predicador,
+        temaServicio,
+        canciones: summary.canciones,
+        versiculos: summary.versiculos,
+        mensajes: summary.mensajes,
+        transcripciones: summary.transcripciones,
+        notasActuales: notasResumen,
+      });
+      if (!res?.ok || !res.summary) {
+        setAiError(res?.error || 'No se pudo generar el resumen con IA.');
+        return;
+      }
+      setNotasResumenBitacora(res.summary);
+      onNotify?.('Resumen del culto generado con IA. Puedes revisarlo antes de compartir.');
+    } catch (err) {
+      setAiError(err?.message || 'Error generando resumen con IA.');
+    } finally {
+      setGeneratingAi(false);
+    }
+  };
 
   // Agrupa los elementos proyectados + lista de culto en secciones limpias
   const summary = useMemo(() => {
@@ -155,7 +202,7 @@ export default function ResumenCultoModal({ onClose, onNotify }) {
 
     if (summary.transcripciones.length > 0) {
       lines.push(`🎧 *TRANSCRIPCIÓN DEL CULTO:*`);
-      summary.transcripciones.slice(-8).forEach((t) => {
+      summary.transcripciones.forEach((t) => {
         lines.push(`• [${t.hora}] ${t.texto}`);
       });
       lines.push('');
@@ -509,16 +556,33 @@ export default function ResumenCultoModal({ onClose, onNotify }) {
             </div>
           )}
 
-          {/* Notas clave editables */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold uppercase tracking-wider text-zinc-300">
-              Notas clave / Enseñanza principal (se incluye en el PDF y WhatsApp)
-            </label>
+          {/* Notas clave editables + Resumen inteligente con IA */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-bold uppercase tracking-wider text-zinc-300">
+                Notas clave / Enseñanza principal (se incluye en el PDF y WhatsApp)
+              </label>
+              <button
+                type="button"
+                onClick={handleGenerateAiSummary}
+                disabled={generatingAi}
+                aria-label="Generar resumen inteligente con IA"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-600/20 hover:bg-purple-600/30 border border-purple-400/40 text-purple-200 text-xs font-semibold transition disabled:opacity-50"
+              >
+                <Sparkles size={13} />
+                {generatingAi ? 'Generando resumen...' : 'Generar Resumen con IA'}
+              </button>
+            </div>
+            {aiError && (
+              <p role="alert" className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+                {aiError}
+              </p>
+            )}
             <textarea
               value={notasResumen}
               onChange={(e) => setNotasResumenBitacora(e.target.value)}
-              rows={4}
-              placeholder="Escribe aquí los puntos principales de la predicación, anuncios o peticiones de oración para compartir con la congregación..."
+              rows={5}
+              placeholder="Escribe aquí los puntos principales o pulsa 'Generar Resumen con IA' para cruzar alabanzas, versículos, mensajes y transcripción..."
               className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-3 text-xs text-zinc-100 outline-none focus:border-emerald-500 resize-y"
             />
           </div>
