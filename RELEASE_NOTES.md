@@ -1,3 +1,21 @@
+## Vision ICLVD v1.0.4 — Seguridad, Estabilidad, Modularización e IA Híbrida Multi-Proveedor
+
+- **Seguridad y Servidor Remoto LAN:**
+  - PIN obligatorio en todos los endpoints `/api/*` cuando está activo, bloqueo automático tras 5 intentos fallidos (`429`), comparación en tiempo constante (`crypto.timingSafeEqual`) y CORS restringido al mismo origen.
+  - Endurecimiento de ventanas Electron (`setWindowOpenHandler`, `will-navigate`), protección SSRF y límite real de bytes en descargas online.
+- **Estabilidad y Rendimiento:**
+  - Streaming real en `iclvd-img` y descargas de video (sin cargar 150 MB en RAM), caché en memoria de UIs remotas, limpieza de clientes SSE muertos, `clearTimeout` en el worker SQLite y log persistente en `userData/logs/error.log`.
+- **UI/UX y Accesibilidad:**
+  - Zoom habilitado en móviles, confirmación de doble toque en `Blackout`, botón de chat reubicado en `/pastor`, cierre de modales con `Escape`, atributos ARIA, `:focus-visible` y soporte `prefers-reduced-motion`.
+- **Arquitectura Modular y CI/CD:**
+  - `main.js` reducido casi a la mitad con 6 módulos en `electron/` (`fileOps`, `onlineMedia`, `youtubeLyrics`, `projector`, `updater`, `backup`, `aiAssistant`) y utilidades compartidas en `remote-common.js`.
+  - Instalador más limpio (sin duplicar `assets/images` y `assets/songs`) y publicación de release protegida (`if: success()`).
+- **IA Híbrida Continua y Multi-Proveedor:**
+  - Cola FIFO en Whisper Local, ventanas naturales (`2.2–6.0 s` voz / `2.6–7.0 s` mixto), `maxNewTokens: 180`, párrafos continuos en la bitácora y exportación completa para WhatsApp.
+  - Glosario bíblico en STT, fallback automático **Cloud → Whisper Local**, enrutador multi-proveedor (**Google Gemini / Groq / OpenAI**), botón **"Generar Resumen con IA"** y proxy seguro Cloudflare Worker (`cloud/ai-proxy/`) listo para Vision Pro.
+
+---
+
 ## Vision ICLVD v1.0.3 — Lectura, Calendario, Remoto y Audio compartido
 
 - Lectura Continua: control de fuente A−/A+, persistencia, pausa suave ante movimiento manual.
