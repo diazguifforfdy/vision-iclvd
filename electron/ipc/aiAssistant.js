@@ -49,6 +49,12 @@ function resolveChatEndpoint(whisperOrChatEndpoint, requestedModel) {
       model: requestedModel || 'gpt-4o-mini',
     };
   }
+  if (/\/api\/ai\/transcribe\/?$/i.test(raw)) {
+    return {
+      url: raw.replace(/\/api\/ai\/transcribe\/?$/i, '/api/ai/summarize'),
+      model: requestedModel || 'proxy-auto',
+    };
+  }
   if (/\/audio\/transcriptions\/?$/i.test(raw)) {
     return {
       url: raw.replace(/\/audio\/transcriptions\/?$/i, '/chat/completions'),

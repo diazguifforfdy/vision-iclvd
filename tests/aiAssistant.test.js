@@ -38,6 +38,10 @@ describe('AI Assistant Multi-Proveedor (glosario, SSRF, fallback y resumen)', ()
       url: 'https://api.openai.com/v1/chat/completions',
       model: 'gpt-4o-mini',
     });
+    expect(resolveChatEndpoint('https://iclvd-proxy.workers.dev/api/ai/transcribe')).toEqual({
+      url: 'https://iclvd-proxy.workers.dev/api/ai/summarize',
+      model: 'proxy-auto',
+    });
   });
 
   it('construye cadenas ordenadas para STT y Resumen (Gemini -> Groq -> OpenAI)', () => {

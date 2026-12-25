@@ -1,0 +1,10 @@
+name = "vision-iclvd-ai-proxy"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+# Nunca pongas claves API reales en este archivo.
+# Configúralas como secrets cifrados en Cloudflare:
+#   wrangler secret put PRO_LICENSE_TOKENS
+#   wrangler secret put GROQ_API_KEY
+#   wrangler secret put GEMINI_API_KEY
+#   wrangler secret put OPENAI_API_KEY
