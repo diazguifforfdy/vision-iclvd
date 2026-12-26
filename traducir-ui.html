@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Vision ICLVD · Traducción en Vivo</title>
+    <style>
+      :root {
+        --bg: #070a0f;
+        --card: #111827;
+        --border: rgba(255, 255, 255, 0.1);
+        --text: #f3f4f6;
+        --muted: #9ca3af;
+        --accent: #10b981;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--bg);
+        color: var(--text);
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        display: flex;
+        flex-direction: column;
+      }
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: rgba(7, 10, 15, 0.92);
+        backdrop-filter: blur(10px);
+        border-bottom: 1px solid var(--border);
+        padding: 12px 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .title { font-size: 14px; font-weight: 800; letter-spacing: 0.04em; color: #6ee7b7; }
+      .sub { font-size: 11px; color: var(--muted); }
+      select {
+        background: #0f172a;
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 7px 10px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      main {
+        flex: 1;
+        width: 100%;
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .notice {
+        font-size: 11px;
+        color: #fcd34d;
+        background: rgba(245, 158, 11, 0.1);
+        border: 1px solid rgba(245, 158, 11, 0.3);
+        border-radius: 12px;
+        padding: 8px 12px;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 14px 16px;
+        line-height: 1.55;
+      }
+      .card.latest {
+        border-color: rgba(16, 185, 129, 0.45);
+        background: rgba(16, 185, 129, 0.08);
+        font-size: 20px;
+        font-weight: 600;
+      }
+      .meta {
+        font-size: 10px;
+        color: var(--muted);
+        margin-bottom: 4px;
+        display: flex;
+        justify-content: space-between;
+      }
+      .empty {
+        text-align: center;
+        color: var(--muted);
+        padding: 40px 16px;
+        font-size: 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <div class="title">VISION ICLVD · LIVE TRANSLATION</div>
+        <div class="sub" id="status">Conectando con cabina...</div>
+      </div>
+      <select id="lang" aria-label="Idioma de traducción">
+        <option value="English">English</option>
+        <option value="Portuguese">Português</option>
+        <option value="French">Français</option>
+        <option value="German">Deutsch</option>
+        <option value="Italian">Italiano</option>
+      </select>
+    </header>
+    <main>
+      <div class="notice">
+        Traducción automática de apoyo en vivo. Las citas bíblicas oficiales prevalecen sobre cualquier traducción automática.
+      </div>
+      <div id="feed">
+        <div class="empty">Esperando la predicación en vivo desde cabina...</div>
+      </div>
+    </main>
+    <script>
+      const langSelect = document.getElementById('lang');
+      const statusEl = document.getElementById('status');
+      const feedEl = document.getElementById('feed');
+
+      const savedLang = localStorage.getItem('vision_translate_lang');
+      if (savedLang) langSelect.value = savedLang;
+      langSelect.addEventListener('change', () => {
+        localStorage.setItem('vision_translate_lang', langSelect.value);
+      });
+
+      function render(items) {
+        if (!Array.isArray(items) || items.length === 0) {
+          feedEl.innerHTML = '<div class="empty">Esperando la predicación en vivo desde cabina...</div>';
+          return;
+        }
+        const recent = items.slice(-20).reverse();
+        feedEl.innerHTML = recent.map((it, i) => {
+          const text = (it.translations && it.translations[langSelect.value]) || it.text || '';
+          const esc = String(text).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+          const hora = String(it.hora || '').replace(/[<>&]/g, '');
+          return `<div class="card ${i === 0 ? 'latest' : ''}"><div class="meta"><span>${langSelect.value}</span><span>${hora}</span></div><div>${esc}</div></div>`;
+        }).join('');
+      }
+
+      async function poll() {
+        try {
+          const res = await fetch('/api/translations', { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json();
+            statusEl.textContent = 'Conectado · en vivo';
+            render(data.items || []);
+          } else {
+            statusEl.textContent = 'Esperando señal de cabina...';
+          }
+        } catch {
+          statusEl.textContent = 'Reconectando con la red WiFi...';
+        }
+      }
+
+      poll();
+      setInterval(poll, 2500);
+    </script>
+  </body>
+</html>

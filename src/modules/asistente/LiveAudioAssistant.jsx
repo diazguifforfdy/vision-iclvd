@@ -129,7 +129,14 @@ export function trimSilence16k(pcm, threshold = 0.0085, padSamples = 880) {
   return lo === 0 && hi === pcm.length ? pcm : pcm.slice(lo, hi);
 }
 
+import { VISION_PRO_TRANSCRIBE_URL, getProLicenseToken } from '../../utils/proLicense';
+
 const WHISPER_PRESETS = {
+  visionPro: {
+    label: 'Vision Pro Cloud (Automático · Proxy)',
+    endpoint: VISION_PRO_TRANSCRIBE_URL,
+    model: 'whisper-large-v3-turbo',
+  },
   local: {
     label: 'Whisper Local (Offline · 127.0.0.1:8080)',
     endpoint: 'http://127.0.0.1:8080/inference',
@@ -1039,7 +1046,7 @@ export default function LiveAudioAssistant({
               audioBytes,
               mimeType: blob.type,
               endpoint: whisperEndpoint,
-              apiKey: whisperApiKey,
+              apiKey: whisperApiKey || (whisperEndpoint === VISION_PRO_TRANSCRIBE_URL ? getProLicenseToken() : ''),
               openaiApiKey,
               model: whisperModel,
               language,

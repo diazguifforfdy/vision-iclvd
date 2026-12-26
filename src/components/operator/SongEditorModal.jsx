@@ -2,14 +2,17 @@ import React, { useState, useRef, useMemo, useEffect } from 'react';
 import {
   X, Wand2, Music, Eye, MousePointerClick, FileText, Eraser, Plus, Sparkles,
   Link2, MessageCircle, Loader2, ExternalLink, AudioWaveform, Square, AlertCircle,
+  Download, Upload,
 } from 'lucide-react';
 import {
   getDiatonicChordsForKey,
+  getDiatonicScaleTable,
   convertTwoLineChordsToChordPro,
   parseChordLine,
   hasChords,
   stripChords,
 } from '../../utils/chords';
+import { downloadSongPackJson, parseSongPack } from '../../utils/songPack';
 import { extractYouTubeId, buildYouTubeWatchUrl } from '../../utils/mediaUtils';
 
 // Decodifica un archivo de audio/video a PCM mono 16 kHz con filtro opcional de enfoque vocal
@@ -165,6 +168,7 @@ export default function SongEditorModal({
 }) {
   const [editorMode, setEditorMode] = useState('texto'); // 'texto' | 'visual'
   const [showPreview, setShowPreview] = useState(false);
+  const [showScaleTable, setShowScaleTable] = useState(false);
   const [selectedChord, setSelectedChord] = useState(() => (songNote && songNote.trim()) || 'G');
   const [customChord, setCustomChord] = useState('');
   const [eraserMode, setEraserMode] = useState(false);
@@ -177,6 +181,48 @@ export default function SongEditorModal({
   const [audioProgress, setAudioProgress] = useState('');
   const textareaRef = useRef(null);
   const audioFileRef = useRef(null);
+  const importSongInputRef = useRef(null);
+  const scaleTable = useMemo(() => getDiatonicScaleTable(songNote || 'C'), [songNote]);
+
+  const handleExportSong = () => {
+    const ok = downloadSongPackJson({
+      titulo: songTitle,
+      autor: songAuthor,
+      tono: songNote,
+      categoria: selectedCategory,
+      letra: songLyrics,
+    });
+    if (ok) {
+      onNotify?.('Alabanza exportada (.vision-song.json) lista para compartir por WhatsApp o USB.');
+    } else {
+      onNotify?.('Agrega al menos un título o letra antes de exportar.');
+    }
+  };
+
+  const handleImportSongFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseSongPack(text);
+      if (!parsed.ok) {
+        onNotify?.(parsed.error || 'No se pudo importar el archivo.');
+        return;
+      }
+      const first = parsed.songs[0];
+      if (first.titulo) setSongTitle(first.titulo);
+      if (first.autor !== undefined) setSongAuthor(first.autor);
+      if (first.tono) setSongNote(first.tono);
+      if (first.categoria && typeof setSelectedCategory === 'function') {
+        setSelectedCategory(first.categoria);
+      }
+      if (first.letra) setSongLyrics(first.letra);
+      onNotify?.(`Alabanza «${first.titulo || 'Sin título'}» importada con sus acordes.`);
+    } catch {
+      onNotify?.('Error leyendo el archivo seleccionado.');
+    }
+  };
   const transcribeWorkerRef = useRef(null);
   const transcribeCancelledRef = useRef(false);
 
@@ -741,6 +787,18 @@ export default function SongEditorModal({
                 >
                   <Eye size={13} /> Vista Atril
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setShowScaleTable((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition ${
+                    showScaleTable
+                      ? 'bg-sky-500/20 border-sky-500/40 text-sky-200'
+                      : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white'
+                  }`}
+                  title="Mostrar escala diatónica, grados romanos y equivalencia americana/latina"
+                >
+                  <Music size={13} /> Escala & Grados
+                </button>
                 {hasChords(songLyrics) && (
                   <button
                     type="button"
@@ -753,6 +811,47 @@ export default function SongEditorModal({
                 )}
               </div>
             </div>
+
+            {/* Tabla de Escala Diatónica & Grados (I-VII · Americano / Latino) */}
+            {showScaleTable && (
+              <div className="rounded-xl bg-zinc-950/70 border border-sky-500/25 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-bold text-sky-300">
+                    Escala {scaleTable.keyName} ({scaleTable.keyNameEs})
+                  </span>
+                  <span className="text-zinc-500">Clic en un acorde para usarlo en la letra</span>
+                </div>
+                <div className="grid grid-cols-7 gap-1.5">
+                  {scaleTable.degrees.map((d) => {
+                    const labelChord = notation === 'es' ? d.es : d.en;
+                    return (
+                      <button
+                        key={d.roman}
+                        type="button"
+                        onClick={() => handlePaletteClick(labelChord)}
+                        className="rounded-lg bg-zinc-900 hover:bg-sky-500/20 border border-white/[0.08] hover:border-sky-400/50 p-1.5 text-center transition"
+                        title={`${d.roman}: ${d.en} / ${d.es} (${d.type})`}
+                      >
+                        <div className="text-[9px] font-bold text-zinc-500">{d.roman}</div>
+                        <div className="text-xs font-bold font-mono text-sky-200">{d.en}</div>
+                        <div className="text-[9px] text-zinc-400">{d.es}</div>
+                        <div
+                          className={`mt-0.5 text-[8px] font-semibold uppercase ${
+                            d.type === 'Mayor'
+                              ? 'text-emerald-400'
+                              : d.type === 'Menor'
+                              ? 'text-amber-400'
+                              : 'text-purple-400'
+                          }`}
+                        >
+                          {d.type}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Paleta rápida de acordes (adaptada al Tono de la canción) */}
             <div className="flex flex-wrap items-center gap-1.5">
@@ -949,7 +1048,7 @@ export default function SongEditorModal({
 
         {/* Footer */}
         <div className="px-6 py-3.5 border-t border-white/[0.08] bg-white/[0.02] flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs text-zinc-400">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
             <span>Guardar en himnario:</span>
             <select
               value={formDestination}
@@ -959,6 +1058,30 @@ export default function SongEditorModal({
               <option value="Local">Local</option>
               {(songbooks || []).map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
             </select>
+            <input
+              ref={importSongInputRef}
+              type="file"
+              accept=".json,.vision-song.json"
+              className="hidden"
+              onChange={handleImportSongFile}
+            />
+            <button
+              type="button"
+              onClick={() => importSongInputRef.current?.click()}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-[11px] font-semibold transition"
+              title="Importar alabanza con acordes (.vision-song.json)"
+            >
+              <Upload size={12} /> Importar
+            </button>
+            <button
+              type="button"
+              onClick={handleExportSong}
+              disabled={!songTitle.trim() && !songLyrics.trim()}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-emerald-500/20 border border-zinc-700 hover:border-emerald-500/40 text-emerald-300 text-[11px] font-semibold transition disabled:opacity-40"
+              title="Exportar esta alabanza con sus acordes para compartir offline por WhatsApp o USB"
+            >
+              <Download size={12} /> Exportar
+            </button>
           </div>
           <div className="flex items-center gap-2">
             <button

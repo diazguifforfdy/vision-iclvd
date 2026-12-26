@@ -265,3 +265,51 @@ export function getDiatonicChordsForKey(key = 'C', notation = 'en') {
   return Array.from(new Set(chords));
 }
 
+/**
+ * Devuelve la tabla completa de la escala diatónica (7 grados) para una tonalidad,
+ * con número romano, cifrado americano, cifrado latino (solfeo) y función/tipo.
+ * Inspirado en la vista de escalas y grados para comunicación rápida entre músicos.
+ */
+export function getDiatonicScaleTable(key = 'C') {
+  const parsed = parseRootAndRest(String(key || 'C').trim());
+  const rootIdx = parsed ? parsed.index : 0;
+  const isMinor = parsed ? /^m(?!aj)/i.test(parsed.rest) : false;
+  const preferFlat = parsed ? parsed.preferFlat || [5, 10, 3, 8, 1].includes(rootIdx) : false;
+
+  const degrees = isMinor
+    ? [
+        { roman: 'i', deg: 0, suf: 'm', latinSuf: 'm', type: 'Menor' },
+        { roman: 'ii°', deg: 2, suf: 'dim', latinSuf: ' dis', type: 'Dis' },
+        { roman: 'III', deg: 3, suf: '', latinSuf: '', type: 'Mayor' },
+        { roman: 'iv', deg: 5, suf: 'm', latinSuf: 'm', type: 'Menor' },
+        { roman: 'v', deg: 7, suf: 'm', latinSuf: 'm', type: 'Menor' },
+        { roman: 'VI', deg: 8, suf: '', latinSuf: '', type: 'Mayor' },
+        { roman: 'VII', deg: 10, suf: '', latinSuf: '', type: 'Mayor' },
+      ]
+    : [
+        { roman: 'I', deg: 0, suf: '', latinSuf: '', type: 'Mayor' },
+        { roman: 'II', deg: 2, suf: 'm', latinSuf: 'm', type: 'Menor' },
+        { roman: 'III', deg: 4, suf: 'm', latinSuf: 'm', type: 'Menor' },
+        { roman: 'IV', deg: 5, suf: '', latinSuf: '', type: 'Mayor' },
+        { roman: 'V', deg: 7, suf: '', latinSuf: '', type: 'Mayor' },
+        { roman: 'VI', deg: 9, suf: 'm', latinSuf: 'm', type: 'Menor' },
+        { roman: 'VII', deg: 11, suf: 'dim', latinSuf: ' dis', type: 'Dis' },
+      ];
+
+  const tonicEn = indexToNote(rootIdx, preferFlat, 'en');
+  const tonicEs = indexToNote(rootIdx, preferFlat, 'es');
+
+  return {
+    keyLabel: `${tonicEn}${isMinor ? 'm' : ''}`,
+    keyName: `${tonicEn} ${isMinor ? 'Menor' : 'Mayor'}`,
+    keyNameEs: `${tonicEs} ${isMinor ? 'Menor' : 'Mayor'}`,
+    isMinor,
+    degrees: degrees.map((d) => ({
+      roman: d.roman,
+      en: `${indexToNote(rootIdx + d.deg, preferFlat, 'en')}${d.suf}`,
+      es: `${indexToNote(rootIdx + d.deg, preferFlat, 'es')}${d.latinSuf}`,
+      type: d.type,
+    })),
+  };
+}
+

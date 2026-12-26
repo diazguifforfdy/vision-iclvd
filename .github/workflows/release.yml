@@ -1,4 +1,4 @@
-name: Build & Release Multiplataforma (Windows, Mac, Linux)
+name: Build & Release Multiplataforma (Windows, Mac)
 
 on:
   push:
@@ -84,39 +84,9 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npm run publish:mac
 
-  release-linux:
-    name: Compilar para Linux (.AppImage)
-    needs: prepare-release
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout código
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Configurar Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Instalar dependencias
-        run: npm ci
-
-      - name: Generar base de datos de mensajes (SQLite + FTS5)
-        run: npm run ensure-db
-
-      - name: Ejecutar pruebas unitarias
-        run: npm test
-
-      - name: Compilar y publicar Release Linux
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npm run publish:linux
-
   publish-metadata:
     name: Finalizar publicación y notas de versión
-    needs: [release-windows, release-mac, release-linux]
+    needs: [release-windows, release-mac]
     if: success()
     runs-on: ubuntu-latest
     steps:

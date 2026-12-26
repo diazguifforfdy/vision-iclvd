@@ -235,6 +235,101 @@ async function handleSummarize(request, env, clientId) {
   return jsonResponse({ ok: false, error: lastError }, 502);
 }
 
+const RATE_MAX_TRANSLATE_PER_MIN = 40;
+
+async function handleTranslate(request, env, clientId) {
+  if (!checkRateLimit(`tr:${clientId}`, RATE_MAX_TRANSLATE_PER_MIN)) {
+    return jsonResponse({ ok: false, error: 'Límite de traducción por minuto alcanzado.' }, 429);
+  }
+
+  let body;
+  try {
+    const raw = await request.text();
+    if (raw.length > MAX_JSON_BYTES) {
+      return jsonResponse({ ok: false, error: 'Payload demasiado grande.' }, 413);
+    }
+    body = JSON.parse(raw);
+  } catch {
+    return jsonResponse({ ok: false, error: 'JSON inválido.' }, 400);
+  }
+
+  const text = String(body?.text || '').trim().slice(0, 1200);
+  const targetLang = String(body?.targetLang || 'English').trim().slice(0, 40);
+  if (!text) {
+    return jsonResponse({ ok: false, error: 'Falta texto a traducir.' }, 400);
+  }
+
+  const systemPrompt = [
+    `You are a faithful, respectful church sermon translator from Spanish into ${targetLang}.`,
+    'Translate accurately preserving biblical and doctrinal terminology (e.g., Gracia=Grace, Redención=Redemption, Unción=Anointing, Cordero=Lamb, Tabernáculo=Tabernacle, Aleluya=Hallelujah, Amén=Amen).',
+    'Output ONLY the translation with no extra notes or quotation marks.',
+  ].join(' ');
+
+  const messages = [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: text },
+  ];
+
+  const chain = [];
+  if (env.GEMINI_API_KEY) {
+    chain.push({ name: 'gemini', type: 'gemini', key: env.GEMINI_API_KEY, model: 'gemini-2.0-flash' });
+  }
+  if (env.GROQ_API_KEY) {
+    chain.push({ name: 'groq', type: 'openai', url: 'https://api.groq.com/openai/v1/chat/completions', key: env.GROQ_API_KEY, model: 'llama-3.3-70b-versatile' });
+  }
+  if (env.OPENAI_API_KEY) {
+    chain.push({ name: 'openai', type: 'openai', url: 'https://api.openai.com/v1/chat/completions', key: env.OPENAI_API_KEY, model: 'gpt-4o-mini' });
+  }
+
+  if (!chain.length) {
+    return jsonResponse({ ok: false, error: 'Proxy sin proveedores LLM configurados.' }, 503);
+  }
+
+  let lastError = 'Error al traducir.';
+  for (const p of chain) {
+    try {
+      if (p.type === 'gemini') {
+        const resp = await fetchWithTimeout(
+          `https://generativelanguage.googleapis.com/v1beta/models/${p.model}:generateContent`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': p.key },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: [{ role: 'user', parts: [{ text }] }],
+              generationConfig: { temperature: 0.15, maxOutputTokens: 350 },
+            }),
+          },
+          12000
+        );
+        if (!resp.ok) { lastError = `Gemini HTTP ${resp.status}`; continue; }
+        const json = await resp.json();
+        const translated = (json?.candidates?.[0]?.content?.parts || []).map((part) => part?.text || '').join('').trim();
+        if (translated) return jsonResponse({ ok: true, provider: 'gemini', model: p.model, translation: translated });
+        continue;
+      }
+
+      const resp = await fetchWithTimeout(
+        p.url,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${p.key}` },
+          body: JSON.stringify({ model: p.model, temperature: 0.15, max_tokens: 350, messages }),
+        },
+        12000
+      );
+      if (!resp.ok) { lastError = `${p.name} HTTP ${resp.status}`; continue; }
+      const json = await resp.json();
+      const translated = String(json?.choices?.[0]?.message?.content || '').trim();
+      if (translated) return jsonResponse({ ok: true, provider: p.name, model: p.model, translation: translated });
+    } catch {
+      lastError = `Timeout/error en ${p.name}`;
+    }
+  }
+
+  return jsonResponse({ ok: false, error: lastError }, 502);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -262,6 +357,9 @@ export default {
     }
     if (url.pathname === '/api/ai/summarize') {
       return handleSummarize(request, env, clientId);
+    }
+    if (url.pathname === '/api/ai/translate') {
+      return handleTranslate(request, env, clientId);
     }
 
     return jsonResponse({ ok: false, error: 'Endpoint no encontrado.' }, 404);

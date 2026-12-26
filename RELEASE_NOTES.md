@@ -1,3 +1,23 @@
+## Vision ICLVD v1.0.5 — Mensajería WiFi, Pads Offline, Escala & Grados, Especiales y Vision Pro
+
+- **Mensajes (FTS5):**
+  - Corregido el salto automático (`scrollIntoView`) al párrafo exacto seleccionado desde la búsqueda.
+- **Mensajería Interna WiFi:**
+  - Nueva sección dedicada en la barra lateral izquierda (`ChatIntercomView`) con canales `Todos`, `Músicos` y `Pastor`, contador de no leídos y notificación flotante (toast) en el monitor del operador.
+- **Alabanzas & Música:**
+  - **Tabla de Escala Diatónica & Grados (`I–VII`)** en cifrado americano y latino dentro de `Editar Alabanza & Acordes`.
+  - **Exportar / Importar alabanzas con acordes** en formato portable `.vision-song.json` (100% offline para compartir por WhatsApp o USB).
+  - **Texturas · Pads de Adoración** en los 12 tonos (`C`–`B`) con crossfade suave automático (Web Audio API, 100% offline).
+- **Plan de Servicio:**
+  - Nuevo panel desplegable **Especiales & Equipo** con confirmaciones (`Pendiente` / `Confirmado` / `No puede`) y botón **Copiar para WhatsApp**.
+- **Vision Pro & Traducción en Vivo:**
+  - Tarjeta **Licencia Vision Pro** en Ajustes con el proxy Cloudflare Worker preconfigurado automáticamente.
+  - Nuevo endpoint `POST /api/ai/translate` y visor móvil `/traducir` listos para traducción en vivo.
+- **CI/CD:**
+  - Releases enfocados exclusivamente en **Windows (`.exe`)** y **macOS (`.dmg`)**.
+
+---
+
 ## Vision ICLVD v1.0.4 — Seguridad, Estabilidad, Modularización e IA Híbrida Multi-Proveedor
 
 - **Seguridad y Servidor Remoto LAN:**

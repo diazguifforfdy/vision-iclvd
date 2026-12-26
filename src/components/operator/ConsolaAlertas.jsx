@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../../store';
 import PeticionesOracionView from './PeticionesOracionView';
+import WorshipPadPlayer from './WorshipPadPlayer';
 import ServiceAudioRecorder from '../../modules/asistente/ServiceAudioRecorder';
 
 const TABERNACLE_NOTICES = [
@@ -385,41 +386,45 @@ export default function ConsolaAlertas({
             </div>
           </div>
 
-          {/* COLUMNA DERECHA (5 cols): ACCESO DIRECTO A MENSAJERÍA INTERNA WIFI */}
-          <div className="lg:col-span-5 bg-zinc-900/60 border border-emerald-500/20 rounded-2xl p-5 flex flex-col items-center justify-center text-center gap-4 min-h-[260px]">
-            <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 flex items-center justify-center relative">
-              <MessageSquare size={22} />
-              {unreadChatCount > 0 && (
-                <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-zinc-900">
-                  {unreadChatCount > 9 ? '9+' : unreadChatCount}
-                </span>
-              )}
-            </div>
-            <div className="space-y-1.5 max-w-xs">
-              <h3 className="text-sm font-bold text-emerald-200">
-                Mensajería Interna WiFi
-              </h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                El chat en vivo con Músicos, Atril y Pastor ahora tiene su propia sección en la barra izquierda con notificaciones flotantes en pantalla.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenChat}
-              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-2 transition shadow-lg shadow-emerald-900/30"
-            >
-              <MessageSquare size={14} />
-              <span>Abrir Mensajería Interna</span>
-            </button>
-            {!remoteActive && onOpenRemoteSettings && (
+          {/* COLUMNA DERECHA (5 cols): ACCESO A MENSAJERÍA + PADS DE ADORACIÓN */}
+          <div className="lg:col-span-5 flex flex-col gap-4">
+            <div className="bg-zinc-900/60 border border-emerald-500/20 rounded-2xl p-5 flex flex-col items-center justify-center text-center gap-3.5">
+              <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 flex items-center justify-center relative">
+                <MessageSquare size={20} />
+                {unreadChatCount > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-zinc-900">
+                    {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                  </span>
+                )}
+              </div>
+              <div className="space-y-1 max-w-xs">
+                <h3 className="text-sm font-bold text-emerald-200">
+                  Mensajería Interna WiFi
+                </h3>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  El chat en vivo con Músicos, Atril y Pastor tiene su propia sección en la barra izquierda con notificaciones flotantes.
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={onOpenRemoteSettings}
-                className="text-[11px] text-amber-300 hover:text-amber-200 inline-flex items-center gap-1.5 transition"
+                onClick={onOpenChat}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-2 transition shadow-lg shadow-emerald-900/30"
               >
-                <Wifi size={12} /> Activar servidor WiFi primero
+                <MessageSquare size={14} />
+                <span>Abrir Mensajería Interna</span>
               </button>
-            )}
+              {!remoteActive && onOpenRemoteSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenRemoteSettings}
+                  className="text-[11px] text-amber-300 hover:text-amber-200 inline-flex items-center gap-1.5 transition"
+                >
+                  <Wifi size={12} /> Activar servidor WiFi primero
+                </button>
+              )}
+            </div>
+
+            <WorshipPadPlayer />
           </div>
         </div>
       )}

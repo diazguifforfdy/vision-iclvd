@@ -7,6 +7,7 @@ import {
 import { useStore } from '../../store';
 import { AMBIENT_PRESETS } from '../AmbientBackground';
 import { FUENTES, TRANSICIONES_PROYECTOR } from '../../utils/songUtils';
+import { getProLicenseToken, setProLicenseToken, clearProLicenseToken } from '../../utils/proLicense';
 
 const PAYPAL_URL = 'https://www.paypal.com/donate/?hosted_button_id=REEMPLAZAR_AQUI';
 const WEBSITE_URL = 'https://vision-iclvd.vercel.app/';
@@ -50,6 +51,8 @@ export default function SettingsDrawer({
   const [portInput, setPortInput] = useState(String(remoteStatus?.port || 3550));
   const [copiedKey, setCopiedKey] = useState('');
   const [dbStatus, setDbStatus] = useState(null);
+  const [proLicenseInput, setProLicenseInput] = useState(() => getProLicenseToken());
+  const [proActive, setProActive] = useState(() => Boolean(getProLicenseToken()));
 
   useEffect(() => {
     setPinInput(remoteStatus?.pin || '');
@@ -642,6 +645,63 @@ export default function SettingsDrawer({
       {/* ================= TAB 3: ACERCA DE, MÁS INFORMACIÓN & RESPALDOS ================= */}
       {settingsTab === 'acerca' && (
         <div className="flex-1 p-4 overflow-y-auto custom-scrollbar space-y-4">
+          <div className="bg-emerald-500/[0.06] border border-emerald-500/30 rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles size={15} className="text-emerald-300" />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-200">
+                  Licencia Vision Pro
+                </h3>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                  proActive
+                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                    : 'bg-zinc-800 border-zinc-700 text-zinc-400'
+                }`}
+              >
+                {proActive ? 'Pro Activo' : 'Plan Gratis'}
+              </span>
+            </div>
+            <p className="text-[11px] text-zinc-400 leading-relaxed">
+              Pega el código de licencia de tu iglesia para activar IA Cloud rápida y resúmenes automáticos. El servidor proxy ya viene configurado automáticamente.
+            </p>
+            <div className="flex gap-2">
+              <input
+                type="password"
+                value={proLicenseInput}
+                onChange={(e) => setProLicenseInput(e.target.value)}
+                placeholder="Código de licencia Pro..."
+                className="flex-1 h-9 bg-zinc-950/80 border border-zinc-700 rounded-lg px-3 text-xs text-white placeholder-zinc-500 outline-none focus:border-emerald-500"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const saved = setProLicenseToken(proLicenseInput);
+                  setProActive(Boolean(saved));
+                  mostrarAviso(saved ? 'Licencia Vision Pro guardada.' : 'Licencia Vision Pro removida.');
+                }}
+                className="px-3 h-9 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shrink-0"
+              >
+                Activar
+              </button>
+              {proActive && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearProLicenseToken();
+                    setProLicenseInput('');
+                    setProActive(false);
+                    mostrarAviso('Licencia Vision Pro desactivada.');
+                  }}
+                  className="px-2.5 h-9 rounded-lg bg-white/[0.06] hover:bg-red-500/20 text-zinc-300 hover:text-red-200 text-xs font-semibold transition shrink-0"
+                >
+                  Quitar
+                </button>
+              )}
+            </div>
+          </div>
+
           <div className="bg-zinc-800/40 border border-zinc-800 rounded-xl p-5 space-y-4">
             <div className="flex items-center gap-4">
               <div className="w-14 h-14 flex items-center justify-center shrink-0">

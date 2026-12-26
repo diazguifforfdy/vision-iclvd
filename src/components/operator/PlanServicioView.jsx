@@ -4,6 +4,7 @@ import {
   Play, Pause, RotateCcw, Music, Users, Wifi, FileText, GripVertical, Copy, Download, Save, X, Check,
 } from 'lucide-react';
 import { useStore } from '../../store';
+import WorshipSyncPanel from './WorshipSyncPanel';
 import { tipoLabelLista, tipoBadgeClassLista, extraerEstrofasDetalladas, normalizarBusqueda } from '../../utils/songUtils';
 import { parseChordLine, transposeKey, shortSectionCode, hasChords } from '../../utils/chords';
 import {
@@ -63,6 +64,7 @@ export default function PlanServicioView({
   // Estado del Calendario Visual de Cultos (colapsado por defecto para no saturar la pantalla)
   const todayISO = useMemo(() => formatLocalDateISO(), []);
   const [showCalendar, setShowCalendar] = useState(false);
+  const [showSyncPanel, setShowSyncPanel] = useState(false);
   const [calendarMap, setCalendarMap] = useState(() => loadServiceCalendar());
   const [viewYear, setViewYear] = useState(() => new Date().getFullYear());
   const [viewMonth, setViewMonth] = useState(() => new Date().getMonth());
@@ -434,6 +436,19 @@ export default function PlanServicioView({
             </button>
             <button
               type="button"
+              onClick={() => setShowSyncPanel((v) => !v)}
+              title="Especiales, confirmación de músicos y convocatoria por WhatsApp"
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
+                showSyncPanel
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                  : 'bg-zinc-900/90 hover:bg-zinc-800 border-white/10 text-zinc-200'
+              }`}
+            >
+              <Users size={14} className="text-emerald-400" />
+              <span>Especiales & Equipo</span>
+            </button>
+            <button
+              type="button"
               onClick={guardarServicioActualEnHoy}
               title="Guardar el plan actual y las alabanzas proyectadas hoy en el calendario"
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border bg-zinc-900/80 hover:bg-zinc-800 border-white/10 text-emerald-300 transition"
@@ -463,6 +478,15 @@ export default function PlanServicioView({
             </button>
           </div>
         </div>
+
+        {/* VISTA DESPLEGABLE: ESPECIALES, EQUIPO Y CONVOCATORIA WHATSAPP */}
+        {showSyncPanel && (
+          <WorshipSyncPanel
+            planServicio={planServicio}
+            listaCulto={listaCulto}
+            onNotify={onNotify}
+          />
+        )}
 
         {/* VISTA DESPLEGABLE LIMPIA: CALENDARIO VISUAL MENSUAL DE CULTOS */}
         {showCalendar && (

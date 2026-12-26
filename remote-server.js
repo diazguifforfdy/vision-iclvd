@@ -464,6 +464,24 @@ class RemoteServer {
         return;
       }
 
+      // 1e) Visor móvil de Traducción en Vivo (Vision Pro)
+      if (req.method === 'GET' && pathname === '/traducir') {
+        try {
+          const html = this._readUiHtml('traducir-ui.html');
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(html);
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Error cargando Traducción en Vivo: ' + (err.message || err));
+        }
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/translations') {
+        this._sendJson(res, 200, { ok: true, items: this.translationFeed || [] });
+        return;
+      }
+
       // 1b) Portal del Pastor (revisión remota de Mensajes, Biblia y agregar al Orden del Servicio)
       if (req.method === 'GET' && pathname === '/pastor') {
         try {

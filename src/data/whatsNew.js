@@ -1,22 +1,23 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.0.4',
-  titulo: 'Vision ICLVD v1.0.4',
-  subtitulo: 'Seguridad, Estabilidad, Modularización e IA Híbrida Multi-Proveedor',
+  version: '1.0.5',
+  titulo: 'Vision ICLVD v1.0.5',
+  subtitulo: 'Mensajería WiFi dedicada, Pads Offline, Escala & Grados, Exportar/Importar Alabanzas, Especiales y Vision Pro',
   puedesHacer: [
-    'PIN obligatorio en todos los endpoints /api/* del servidor remoto LAN con bloqueo automático tras 5 intentos fallidos (429) y CORS restringido al mismo origen.',
-    'Streaming real en imágenes y descargas de video (sin cargar 150 MB en RAM), caché en memoria de UIs remotas y log persistente en userData/logs/error.log.',
-    'Zoom habilitado en móviles, confirmación de doble toque en Blackout, cierre de modales con Escape y mejoras de accesibilidad (ARIA, :focus-visible, prefers-reduced-motion).',
-    'Cola FIFO en Whisper Local con fallback automático Cloud → Local, enrutador multi-proveedor (Google Gemini / Groq / OpenAI), botón Generar Resumen con IA y proxy Cloudflare Worker.',
+    'Abrir la nueva sección dedicada de Mensajería Interna WiFi desde la barra izquierda, con contador de no leídos y notificación flotante en la PC (sin salir en el proyector).',
+    'Usar la nueva tabla de Escala Diatónica & Grados (I–VII · Americano y Latino) dentro del editor de alabanzas y exportar/importar alabanzas con acordes (.vision-song.json) 100% offline.',
+    'Activar Texturas / Pads de Adoración cálidos en los 12 tonos (C–B) con crossfade suave automático y 100% offline.',
+    'Organizar Especiales y confirmaciones del equipo de músicos en Plan de Servicio y copiar la convocatoria lista para WhatsApp en 1 clic.',
+    'Configurar tu código de Licencia Vision Pro en Ajustes con el proxy Cloudflare ya integrado y base lista para Traducción en Vivo (/traducir).',
   ],
   correcciones: [
-    'Endurecimiento de ventanas Electron (setWindowOpenHandler, will-navigate), protección SSRF y límite real de bytes en descargas online.',
-    'Arquitectura modular en electron/ipc/ y remote-common.js, e instalador más limpio sin duplicar assets/images ni assets/songs.',
+    'Corregido el salto automático al párrafo seleccionado desde la búsqueda FTS5 en Mensajes.',
+    'Releases enfocados en Windows y macOS para compilaciones y actualizaciones más rápidas.',
   ],
   tenEnCuenta: [
-    'Si un video de YouTube restringe su inserción (Error 153), usa los botones directos para abrirlo en el navegador externo o activar un Ambiente Dinámico local.',
     'Tus alabanzas propias, correcciones e imágenes locales siguen resguardadas fuera de la carpeta de instalación (userData) al actualizar.',
+    'La traducción en vivo (/traducir) y el Copiloto IA Cloud requieren un código de Licencia Vision Pro activo en Ajustes.',
   ],
 };
 

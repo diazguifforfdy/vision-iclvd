@@ -1,15 +1,14 @@
 {
-  "version": "1.0.4",
-  "tag": "v1.0.4",
-  "releaseName": "Vision ICLVD v1.0.4",
-  "releaseDate": "2026-12-24",
+  "version": "1.0.5",
+  "tag": "v1.0.5",
+  "releaseName": "Vision ICLVD v1.0.5",
+  "releaseDate": "2026-12-26",
   "downloadUrl": "https://vision-iclvd.vercel.app/",
   "downloads": {
-    "win": "https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.4/Vision-ICLVD-Setup-1.0.4.exe",
-    "mac": "https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.4/Vision-ICLVD-1.0.4-arm64.dmg",
-    "macIntel": "https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.4/Vision-ICLVD-1.0.4.dmg",
-    "linux": "https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.4/Vision-ICLVD-1.0.4.AppImage",
+    "win": "https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.5/Vision-ICLVD-Setup-1.0.5.exe",
+    "mac": "https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.5/Vision-ICLVD-1.0.5-arm64.dmg",
+    "macIntel": "https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.5/Vision-ICLVD-1.0.5.dmg",
     "page": "https://vision-iclvd.vercel.app/"
   },
-  "releaseNotes": "## Vision ICLVD v1.0.4\n- **Seguridad LAN:** PIN obligatorio en `/api/*`, bloqueo tras 5 intentos fallidos (`429`), comparación en tiempo constante y CORS restringido.\n- **Estabilidad:** streaming real en imágenes y descargas, caché en memoria de UIs remotas y log persistente `userData/logs/error.log`.\n- **UI/UX y Accesibilidad:** zoom móvil, doble toque en Blackout, cierre con `Escape`, ARIA y `:focus-visible`.\n- **Arquitectura Modular:** `main.js` dividido en módulos en `electron/ipc/` y `remote-common.js`.\n- **IA Híbrida Multi-Proveedor:** cola FIFO en Whisper Local, fallback Cloud → Local, Gemini / Groq / OpenAI, resumen IA y proxy Cloudflare Worker."
+  "releaseNotes": "## Vision ICLVD v1.0.5\n- **Mensajes:** corregido el salto automático al párrafo seleccionado desde la búsqueda FTS5.\n- **Mensajería Interna WiFi:** nueva sección dedicada en la barra izquierda con badge de no leídos y notificación flotante en la PC.\n- **Editor de Alabanzas:** tabla de Escala Diatónica y Grados (`I–VII` / Americano + Latino) y Exportar/Importar offline (`.vision-song.json`).\n- **Adoración & Plan:** Pads/Texturas de adoración 100% offline con crossfade suave, y panel de Especiales, Equipo y Convocatoria por WhatsApp.\n- **Vision Pro:** campo de licencia en Ajustes con proxy Cloudflare predeterminado y base de Traducción en Vivo (`/traducir`).\n- **Releases:** compilación enfocada en Windows y macOS."
 }
