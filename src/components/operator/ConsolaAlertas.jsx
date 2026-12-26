@@ -1,37 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState } from 'react';
 import {
-  Megaphone, Type, Trash2, MessageSquare, Send, Clock, Play, Pause, RotateCcw,
-  Wifi, Users, Music, BookOpen, HeartHandshake, Radio, Copy, Check, Tv, Sparkles,
+  Megaphone, Type, Trash2, MessageSquare, Clock, Play, Pause, RotateCcw,
+  Wifi, HeartHandshake, Radio, Copy, Check, Tv, Sparkles,
 } from 'lucide-react';
 import { useStore } from '../../store';
 import PeticionesOracionView from './PeticionesOracionView';
 import ServiceAudioRecorder from '../../modules/asistente/ServiceAudioRecorder';
-
-const QUICK_CUES = {
-  todos: [
-    'Listos para iniciar el culto',
-    '1 minuto para entrar',
-    'Todo bien en cabina',
-  ],
-  musicos: [
-    'Subir 1 tono',
-    'Pasar a adoración suave',
-    'Repetimos el coro una vez más',
-    'Cambio de alabanza en lista',
-  ],
-  pastor: [
-    'Quedan 10 minutos',
-    'Quedan 5 minutos',
-    'Versículo listo en pantalla',
-    'Micrófono listo',
-  ],
-};
-
-const CHANNEL_LABELS = {
-  todos: { label: 'Todos', color: 'emerald', icon: Users },
-  musicos: { label: 'Músicos', color: 'amber', icon: Music },
-  pastor: { label: 'Pastor', color: 'sky', icon: BookOpen },
-};
 
 const TABERNACLE_NOTICES = [
   'Reunión de Síndicos al terminar el servicio',
@@ -50,6 +24,8 @@ export default function ConsolaAlertas({
   remoteActive = false,
   remoteStatus = null,
   onOpenRemoteSettings,
+  onOpenChat,
+  unreadChatCount = 0,
   onNotify,
 }) {
   const {
@@ -73,36 +49,6 @@ export default function ConsolaAlertas({
   const [preMinutos, setPreMinutos] = useState(Math.max(1, Math.round((preCulto?.durationSec || 300) / 60)));
   const [copiedOverlay, setCopiedOverlay] = useState(false);
 
-  // Chat interno por áreas (Intercom WiFi)
-  const [chatChannel, setChatChannel] = useState('todos');
-  const [chatMessages, setChatMessages] = useState([]);
-  const [chatInput, setChatInput] = useState('');
-  const chatEndRef = useRef(null);
-
-  // Cargar historial y suscribirse a mensajes nuevos del chat interno LAN
-  useEffect(() => {
-    const api = window.electronAPI?.remote;
-    if (!api) return;
-    api.getChatHistory?.().then((res) => {
-      if (Array.isArray(res?.messages)) setChatMessages(res.messages);
-    }).catch(() => {});
-
-    const unsub = api.onChatMessage?.((msg) => {
-      if (!msg) return;
-      setChatMessages((prev) => {
-        if (prev.some((m) => m.id === msg.id)) return prev;
-        return [...prev, msg].slice(-120);
-      });
-    });
-    return () => {
-      if (typeof unsub === 'function') unsub();
-    };
-  }, []);
-
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [chatMessages, chatChannel]);
-
   const agregarNota = () => {
     const n = nuevaNota.trim();
     if (!n) return;
@@ -119,44 +65,6 @@ export default function ConsolaAlertas({
       onNotify?.('Aviso de limpieza semanal proyectado.');
     }
   };
-
-  const enviarMensajeChat = async (customText) => {
-    const text = String(customText !== undefined ? customText : chatInput).trim();
-    if (!text) return;
-    const api = window.electronAPI?.remote;
-    if (api?.sendChat) {
-      await api.sendChat({
-        from: 'Cabina',
-        fromRole: 'cabina',
-        channel: chatChannel,
-        text,
-      });
-    } else {
-      const now = Date.now();
-      setChatMessages((prev) => [
-        ...prev,
-        {
-          id: String(now),
-          ts: now,
-          hora: new Date(now).toTimeString().slice(0, 5),
-          from: 'Cabina',
-          fromRole: 'cabina',
-          channel: chatChannel,
-          text,
-        },
-      ]);
-    }
-    if (customText === undefined) setChatInput('');
-  };
-
-  const limpiarChat = async () => {
-    await window.electronAPI?.remote?.clearChat?.();
-    setChatMessages([]);
-  };
-
-  const mensajesVisibles = chatMessages.filter(
-    (m) => chatChannel === 'todos' || m.channel === chatChannel || m.channel === 'todos' || m.channel === 'cabina'
-  );
 
   // Cronómetro de púlpito rápido
   const timerSec = stageTimer?.remainingSec ?? stageTimer?.durationSec ?? 1800;
@@ -477,140 +385,41 @@ export default function ConsolaAlertas({
             </div>
           </div>
 
-          {/* COLUMNA DERECHA (5 cols): CHAT INTERNO WIFI POR ÁREAS (INTERCOM) */}
-          <div className="lg:col-span-5 bg-zinc-900/60 border border-emerald-500/20 rounded-2xl flex flex-col overflow-hidden h-[560px]">
-            <div className="px-4 py-3 border-b border-white/[0.08] bg-emerald-500/[0.06] flex items-center justify-between gap-2 shrink-0">
-              <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-200 flex items-center gap-2">
-                  <MessageSquare size={14} className="text-emerald-400" /> Intercom Interno WiFi
-                </h3>
-                <p className="text-[10px] text-zinc-400 mt-0.5">
-                  Mensajes privados a celulares, Atril y Pastor (nunca salen al público)
-                </p>
-              </div>
-              {chatMessages.length > 0 && (
-                <button
-                  type="button"
-                  onClick={limpiarChat}
-                  className="text-[10px] text-zinc-400 hover:text-red-300 px-2 py-1 rounded bg-white/[0.04] transition"
-                  title="Limpiar chat del servicio"
-                >
-                  Limpiar
-                </button>
-              )}
-            </div>
-
-            {!remoteActive && (
-              <div className="px-3.5 py-2 bg-amber-500/10 border-b border-amber-500/25 flex items-center justify-between gap-2 text-[11px] text-amber-200 shrink-0">
-                <span className="flex items-center gap-1.5">
-                  <Wifi size={12} /> Activa WiFi para chatear con celulares y tablets.
+          {/* COLUMNA DERECHA (5 cols): ACCESO DIRECTO A MENSAJERÍA INTERNA WIFI */}
+          <div className="lg:col-span-5 bg-zinc-900/60 border border-emerald-500/20 rounded-2xl p-5 flex flex-col items-center justify-center text-center gap-4 min-h-[260px]">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 flex items-center justify-center relative">
+              <MessageSquare size={22} />
+              {unreadChatCount > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-zinc-900">
+                  {unreadChatCount > 9 ? '9+' : unreadChatCount}
                 </span>
-                {onOpenRemoteSettings && (
-                  <button
-                    type="button"
-                    onClick={onOpenRemoteSettings}
-                    className="px-2 py-0.5 rounded bg-amber-500/25 hover:bg-amber-500/35 font-bold text-amber-100 transition shrink-0"
-                  >
-                    Activar
-                  </button>
-                )}
-              </div>
-            )}
-
-            <div className="grid grid-cols-3 gap-1 p-2 border-b border-white/[0.06] bg-zinc-950/50 shrink-0">
-              {Object.entries(CHANNEL_LABELS).map(([id, meta]) => {
-                const Icon = meta.icon;
-                const active = chatChannel === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setChatChannel(id)}
-                    className={`inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-bold transition ${
-                      active
-                        ? 'bg-emerald-600 text-white shadow'
-                        : 'bg-zinc-900 text-zinc-400 hover:text-white hover:bg-zinc-800'
-                    }`}
-                  >
-                    <Icon size={12} /> {meta.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="px-3 py-2 border-b border-white/[0.06] flex flex-wrap gap-1 shrink-0 bg-zinc-950/30">
-              {(QUICK_CUES[chatChannel] || QUICK_CUES.todos).map((cue) => (
-                <button
-                  key={cue}
-                  type="button"
-                  onClick={() => enviarMensajeChat(cue)}
-                  className="px-2 py-0.5 rounded-full bg-white/[0.05] hover:bg-emerald-500/20 border border-white/[0.08] hover:border-emerald-500/40 text-[10px] text-zinc-300 hover:text-emerald-200 transition"
-                >
-                  {cue}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-3 space-y-2 custom-scrollbar">
-              {mensajesVisibles.length === 0 ? (
-                <div className="h-full flex flex-col items-center justify-center text-center text-zinc-500 px-4">
-                  <MessageSquare size={26} className="opacity-25 mb-2" />
-                  <p className="text-xs font-medium text-zinc-400">Sin mensajes en este canal</p>
-                  <p className="text-[11px] text-zinc-500 mt-1">
-                    Escribe un aviso abajo o usa los botones rápidos para comunicarte con músicos, director o pastor sin interrumpir el culto.
-                  </p>
-                </div>
-              ) : (
-                mensajesVisibles.map((m) => {
-                  const isBooth = m.fromRole === 'cabina';
-                  const chTag = CHANNEL_LABELS[m.channel]?.label || 'Todos';
-                  return (
-                    <div
-                      key={m.id}
-                      className={`flex flex-col ${isBooth ? 'items-end' : 'items-start'}`}
-                    >
-                      <div
-                        className={`max-w-[88%] rounded-xl px-3 py-2 text-xs space-y-1 ${
-                          isBooth
-                            ? 'bg-emerald-600/25 border border-emerald-500/35 text-emerald-50'
-                            : 'bg-zinc-800/90 border border-white/[0.08] text-zinc-100'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 text-[10px] opacity-75">
-                          <span className="font-bold">{m.from}</span>
-                          <span className="px-1.5 py-0.2 rounded bg-black/30 uppercase">{chTag}</span>
-                          <span className="ml-auto font-mono">{m.hora}</span>
-                        </div>
-                        <div className="leading-relaxed break-words">{m.text}</div>
-                      </div>
-                    </div>
-                  );
-                })
               )}
-              <div ref={chatEndRef} />
             </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                enviarMensajeChat();
-              }}
-              className="p-2.5 border-t border-white/[0.08] bg-zinc-950/60 flex gap-2 shrink-0"
+            <div className="space-y-1.5 max-w-xs">
+              <h3 className="text-sm font-bold text-emerald-200">
+                Mensajería Interna WiFi
+              </h3>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                El chat en vivo con Músicos, Atril y Pastor ahora tiene su propia sección en la barra izquierda con notificaciones flotantes en pantalla.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenChat}
+              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-2 transition shadow-lg shadow-emerald-900/30"
             >
-              <input
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                placeholder={`Mensaje a ${CHANNEL_LABELS[chatChannel]?.label || 'Todos'}...`}
-                className="flex-1 h-9 bg-zinc-900 border border-zinc-700 rounded-xl px-3 text-xs text-white placeholder-zinc-500 outline-none focus:border-emerald-500"
-              />
+              <MessageSquare size={14} />
+              <span>Abrir Mensajería Interna</span>
+            </button>
+            {!remoteActive && onOpenRemoteSettings && (
               <button
-                type="submit"
-                disabled={!chatInput.trim()}
-                className="px-3.5 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1 transition disabled:opacity-40"
+                type="button"
+                onClick={onOpenRemoteSettings}
+                className="text-[11px] text-amber-300 hover:text-amber-200 inline-flex items-center gap-1.5 transition"
               >
-                <Send size={13} />
+                <Wifi size={12} /> Activar servidor WiFi primero
               </button>
-            </form>
+            )}
           </div>
         </div>
       )}

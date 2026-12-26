@@ -65,7 +65,7 @@ import {
   Layers, Eye, EyeOff, Moon, Zap, Volume2, Palette, BookOpen, Heart, 
   RotateCcw, Pencil, Trash2, Plus, X, ChevronRight, List, ListMusic, FileText, Sliders,
   ListPlus, ChevronUp, ChevronDown, Megaphone, ExternalLink, QrCode, Monitor, FolderOpen,
-  Languages, Upload, Sparkles, Calendar, Wifi, Star, Film, Globe, Pin, HelpCircle, Ban, Youtube, Scissors, Square, Mic, Radio
+  Languages, Upload, Sparkles, Calendar, Wifi, Star, Film, Globe, Pin, HelpCircle, Ban, Youtube, Scissors, Square, Mic, Radio, MessageSquare
 } from 'lucide-react';
 import { buildSongsIndex } from './search';
 import { buildBibleIndex, suggestBible, parseBibleCitation } from './searchBible';
@@ -81,6 +81,7 @@ import {
   formatRecDuration,
 } from './modules/asistente/ServiceRecorderContext';
 import ConsolaAlertas from './components/operator/ConsolaAlertas';
+import ChatIntercomView, { CHAT_CHANNEL_LABELS } from './components/operator/ChatIntercomView';
 import PanelServicio from './components/operator/PanelServicio';
 import SettingsDrawer from './components/operator/SettingsDrawer';
 import PlanServicioView from './components/operator/PlanServicioView';
@@ -409,6 +410,83 @@ function Operador() {
   }, [uiScale]);
   const [assistantStatus, setAssistantStatus] = useState({ listening: false, audioLevel: 0, totalSuggestions: 0 });
   const assistantControlRef = useRef(null);
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const [chatMessages, setChatMessages] = useState([]);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [chatToast, setChatToast] = useState(null);
+  const chatToastTimerRef = useRef(null);
+
+  useEffect(() => {
+    if (activeTab === 'chat') {
+      setUnreadChatCount(0);
+      setChatToast(null);
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    const api = window.electronAPI?.remote;
+    if (!api) return undefined;
+    api.getChatHistory?.().then((res) => {
+      if (Array.isArray(res?.messages)) setChatMessages(res.messages);
+    }).catch(() => {});
+
+    const unsub = api.onChatMessage?.((msg) => {
+      if (!msg) return;
+      setChatMessages((prev) => {
+        if (prev.some((m) => m.id === msg.id)) return prev;
+        return [...prev, msg].slice(-120);
+      });
+      if (msg.fromRole !== 'cabina' && activeTabRef.current !== 'chat') {
+        setUnreadChatCount((c) => c + 1);
+        setChatToast(msg);
+        if (chatToastTimerRef.current) clearTimeout(chatToastTimerRef.current);
+        chatToastTimerRef.current = window.setTimeout(() => {
+          setChatToast((cur) => (cur && cur.id === msg.id ? null : cur));
+        }, 6500);
+      }
+    });
+
+    return () => {
+      if (typeof unsub === 'function') unsub();
+      if (chatToastTimerRef.current) clearTimeout(chatToastTimerRef.current);
+    };
+  }, []);
+
+  const enviarMensajeChat = async ({ channel = 'todos', text = '' } = {}) => {
+    const clean = String(text || '').trim();
+    if (!clean) return;
+    const api = window.electronAPI?.remote;
+    if (api?.sendChat) {
+      await api.sendChat({
+        from: 'Cabina',
+        fromRole: 'cabina',
+        channel,
+        text: clean,
+      });
+    } else {
+      const now = Date.now();
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: String(now),
+          ts: now,
+          hora: new Date(now).toTimeString().slice(0, 5),
+          from: 'Cabina',
+          fromRole: 'cabina',
+          channel,
+          text: clean,
+        },
+      ]);
+    }
+  };
+
+  const limpiarChat = async () => {
+    await window.electronAPI?.remote?.clearChat?.();
+    setChatMessages([]);
+    setUnreadChatCount(0);
+    setChatToast(null);
+  };
   const [externalMensajeTarget, setExternalMensajeTarget] = useState(null);
   const [imageSearchTerm, setImageSearchTerm] = useState('');
   const [showSettings, setShowSettings] = useState(false);
@@ -2262,6 +2340,16 @@ function Operador() {
           )}
         </button>
 
+        <button onClick={() => setActiveTab('chat')} title="Mensajería Interna WiFi (Chat con Músicos y Pastor)"
+          className={`relative p-3.5 rounded-2xl transition-all ${activeTab === 'chat' ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
+          <MessageSquare size={21} />
+          {unreadChatCount > 0 && (
+            <span className="absolute top-1.5 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-[#070a0f] shadow">
+              {unreadChatCount > 9 ? '9+' : unreadChatCount}
+            </span>
+          )}
+        </button>
+
         <div className="mt-auto flex flex-col gap-2.5 pb-2">
           <button
             type="button"
@@ -2401,6 +2489,11 @@ function Operador() {
           {activeTab === 'asistente' && (
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-xs font-extrabold uppercase tracking-widest text-emerald-300">Copiloto IA · Escucha en Vivo (Consola USB / Zoom)</span>
+            </div>
+          )}
+          {activeTab === 'chat' && (
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xs font-extrabold uppercase tracking-widest text-emerald-300">Mensajería Interna WiFi · Cabina, Músicos & Pastor</span>
             </div>
           )}
 
@@ -2862,7 +2955,12 @@ function Operador() {
           <section className="flex-1 min-w-[420px] flex flex-col overflow-x-hidden bg-zinc-900/10">
             {activeTab !== 'canciones' && (
             <div className="p-4 border-b border-zinc-800 flex flex-col gap-3 bg-zinc-900/30">
-              {activeTab === 'alertas' ? (
+              {activeTab === 'chat' ? (
+                <div>
+                  <h2 className="text-xl font-bold text-zinc-100">Mensajería Interna WiFi</h2>
+                  <p className="text-xs text-zinc-400 mt-1">Chat en vivo con Músicos, Atril y Portal del Pastor (nunca sale al proyector)</p>
+                </div>
+              ) : activeTab === 'alertas' ? (
                 <div>
                   <h2 className="text-xl font-bold text-zinc-100">Consola de Servicio, Peticiones & Transmisión</h2>
                   <p className="text-xs text-zinc-400 mt-1">Avisos en vivo, Intercom WiFi, Peticiones de Oración A4, Pre-Culto, Grabadora y Lower Thirds</p>
@@ -3230,11 +3328,23 @@ function Operador() {
                 activeTab === 'images' && isDraggingMedia ? 'ring-2 ring-inset ring-emerald-400 bg-emerald-500/5' : ''
               }`}
             >
-              {activeTab === 'alertas' ? (
+              {activeTab === 'chat' ? (
+                <div className="h-full min-h-[420px]">
+                  <ChatIntercomView
+                    messages={chatMessages}
+                    onSendMessage={enviarMensajeChat}
+                    onClearChat={limpiarChat}
+                    remoteActive={remoteStatus.running}
+                    onOpenRemoteSettings={abrirAjustesRemoto}
+                  />
+                </div>
+              ) : activeTab === 'alertas' ? (
                 <ConsolaAlertas
                   remoteActive={remoteStatus.running}
                   remoteStatus={remoteStatus}
                   onOpenRemoteSettings={abrirAjustesRemoto}
+                  onOpenChat={() => setActiveTab('chat')}
+                  unreadChatCount={unreadChatCount}
                   onNotify={mostrarAviso}
                 />
               ) : activeTab === 'images' ? (
@@ -3912,6 +4022,60 @@ function Operador() {
           onClose={() => setShowOnboarding(false)}
           onJumpToTab={(tab) => setActiveTab(tab)}
         />
+      )}
+
+      {chatToast && activeTab !== 'chat' && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-6 right-6 z-[75] w-[340px] max-w-[92vw] rounded-2xl bg-zinc-900/95 border border-emerald-500/45 shadow-2xl shadow-black/60 backdrop-blur-md p-3.5 text-zinc-100"
+        >
+          <div className="flex items-start gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-500/35 text-emerald-300 flex items-center justify-center shrink-0 mt-0.5">
+              <MessageSquare size={15} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px]">
+                <span className="font-bold text-emerald-300 truncate">{chatToast.from || 'Equipo'}</span>
+                <span className="px-1.5 py-0.5 rounded bg-white/[0.08] text-[10px] uppercase text-zinc-300">
+                  {CHAT_CHANNEL_LABELS[chatToast.channel]?.label || 'Todos'}
+                </span>
+                <span className="ml-auto font-mono text-[10px] text-zinc-400">{chatToast.hora}</span>
+              </div>
+              <p className="text-xs text-zinc-100 mt-1 line-clamp-2 break-words leading-relaxed">
+                {chatToast.text}
+              </p>
+              <div className="flex items-center gap-2 mt-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('chat');
+                    setChatToast(null);
+                    setUnreadChatCount(0);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition"
+                >
+                  Abrir chat
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChatToast(null)}
+                  className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 text-[11px] font-semibold transition"
+                >
+                  Visto
+                </button>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setChatToast(null)}
+              className="text-zinc-500 hover:text-zinc-200 transition p-0.5"
+              title="Cerrar aviso"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
       )}
 
       {aviso && (
