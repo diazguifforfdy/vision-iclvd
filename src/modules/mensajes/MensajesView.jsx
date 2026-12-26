@@ -488,34 +488,46 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
       }
     }
 
-    if (bestSlide) {
-      setParrafoActivoNumero(bestSlide.etiqueta);
+    if (!bestSlide) {
+      setParrafoObjetivo(null);
+      return undefined;
     }
-    setParrafoObjetivo(null);
 
-    if (!bestSlide) return undefined;
-    let raf1 = 0;
-    let raf2 = 0;
+    setParrafoActivoNumero(bestSlide.etiqueta);
+
+    let cancelled = false;
+    let rafId = 0;
+    let attempts = 0;
     let timerId = 0;
-    raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => {
-        const el = document.getElementById(`slide-${bestSlide.numero}-${bestSlide.fragIndex}`);
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          el.classList.add('ring-2', 'ring-amber-400/70', 'bg-amber-500/10');
-          timerId = window.setTimeout(() => {
-            el.classList.remove('ring-2', 'ring-amber-400/70', 'bg-amber-500/10');
-            if (readerScrollRef.current) {
-              mensajesSessionCache.readerScrollTop = readerScrollRef.current.scrollTop;
-            }
-          }, 2600);
-        }
-      });
+
+    const tryScroll = () => {
+      if (cancelled) return;
+      const el = document.getElementById(`slide-${bestSlide.numero}-${bestSlide.fragIndex}`);
+      if (!el && attempts < 12) {
+        attempts += 1;
+        rafId = requestAnimationFrame(tryScroll);
+        return;
+      }
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.classList.add('ring-2', 'ring-amber-400/70', 'bg-amber-500/10');
+        timerId = window.setTimeout(() => {
+          el.classList.remove('ring-2', 'ring-amber-400/70', 'bg-amber-500/10');
+          if (readerScrollRef.current) {
+            mensajesSessionCache.readerScrollTop = readerScrollRef.current.scrollTop;
+          }
+        }, 2600);
+      }
+      setParrafoObjetivo(null);
+    };
+
+    rafId = requestAnimationFrame(() => {
+      rafId = requestAnimationFrame(tryScroll);
     });
+
     return () => {
-      if (raf1) cancelAnimationFrame(raf1);
-      if (raf2) cancelAnimationFrame(raf2);
-      if (timerId) clearTimeout(timerId);
+      cancelled = true;
+      if (rafId) cancelAnimationFrame(rafId);
     };
   }, [abierto, diapositivas, parrafoObjetivo]);
 
