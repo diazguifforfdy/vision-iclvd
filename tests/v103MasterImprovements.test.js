@@ -7,10 +7,10 @@ import { buildMonthGrid, formatLocalDateISO } from '../src/utils/serviceCalendar
 
 describe('v1.0.3', () => {
   it('versión coherente', () => {
+    const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
     const v = JSON.parse(fs.readFileSync('docs/version.json', 'utf8'));
-    expect(v.version).toBe('1.0.3');
-    expect(JSON.parse(fs.readFileSync('package.json', 'utf8')).version).toBe('1.0.3');
-    expect(v.downloads.win).toContain('v1.0.3/Vision-ICLVD-Setup-1.0.3.exe');
+    expect(v.version).toBe(pkg.version);
+    expect(v.downloads.win).toContain(`v${pkg.version}/Vision-ICLVD-Setup-${pkg.version}.exe`);
   });
   it('fontScale acotado', () => {
     expect(clampTeleprompterFontScale(9)).toBe(1.65);

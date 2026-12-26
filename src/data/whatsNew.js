@@ -1,23 +1,18 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.0.3',
-  titulo: 'Vision ICLVD v1.0.3',
-  subtitulo: 'Fondos Offline y Bucle MP4, Extracción en Cascada de Alabanzas, Persistencia en Mensajes y Mejoras en Remoto WiFi',
+  version: '1.0.4',
+  titulo: 'Vision ICLVD v1.0.4',
+  subtitulo: 'Seguridad, Estabilidad, Modularización e IA Híbrida Multi-Proveedor',
   puedesHacer: [
-    'Lectura Continua con A−/A+ (80–160%) persistente, mejor interlineado/contraste y pausa suave al mover manualmente.',
-    'Abrir un resultado de búsqueda en Mensajes y saltar al párrafo exacto resaltado.',
-    'Control remoto en segundo plano (no cambia la pestaña de la PC) y remoto en 2 columnas en pantallas grandes.',
-    'Calendario mensual de cultos en Plan de Servicio con historial por día, edición y clonación.',
-    'Detector de voz en modo pasivo (convive con Zoom/ManyCam), avisos de saturación/silencio y Auto-Culto sobre todo el himnario.',
-    'Priorizar fondos locales, videos MP4 en bucle continuo sin audio y Ambientes Dinámicos 100% offline, con salida rápida ante Error 153 de YouTube sin bloquear la vista previa.',
-    'Extraer letras en Nueva Alabanza mediante cascada automática (subtítulos CC → descripción limpia → búsqueda por título) o transcribir audio local en segundo plano con separación vocal opcional sin borrar texto previo.',
-    'Cambiar de pestaña y regresar a Mensajes conservando intactos el folleto abierto, filtros, párrafo En Vivo y posición exacta de scroll, con botón rápido para ir al párrafo activo.',
-    'Buscar alabanzas y citas bíblicas directamente desde el Control Remoto WiFi, ver claramente qué está En Vivo y qué Siguiente tanto en Remoto como en el Portal del Pastor (/pastor), y usar nuevos atajos de Chat Interno.',
+    'PIN obligatorio en todos los endpoints /api/* del servidor remoto LAN con bloqueo automático tras 5 intentos fallidos (429) y CORS restringido al mismo origen.',
+    'Streaming real en imágenes y descargas de video (sin cargar 150 MB en RAM), caché en memoria de UIs remotas y log persistente en userData/logs/error.log.',
+    'Zoom habilitado en móviles, confirmación de doble toque en Blackout, cierre de modales con Escape y mejoras de accesibilidad (ARIA, :focus-visible, prefers-reduced-motion).',
+    'Cola FIFO en Whisper Local con fallback automático Cloud → Local, enrutador multi-proveedor (Google Gemini / Groq / OpenAI), botón Generar Resumen con IA y proxy Cloudflare Worker.',
   ],
   correcciones: [
-    'Detección bíblica automática del Copiloto IA optimizada exclusivamente para Español (Solo ES) con protección de 12 s para no pisar cambios manuales recientes.',
-    'Interfaz de Biblia más limpia y discreta (sin selectores duplicados de capítulo/versículo) y corrección de créditos en Acerca de (Guiffor Diaz).',
+    'Endurecimiento de ventanas Electron (setWindowOpenHandler, will-navigate), protección SSRF y límite real de bytes en descargas online.',
+    'Arquitectura modular en electron/ipc/ y remote-common.js, e instalador más limpio sin duplicar assets/images ni assets/songs.',
   ],
   tenEnCuenta: [
     'Si un video de YouTube restringe su inserción (Error 153), usa los botones directos para abrirlo en el navegador externo o activar un Ambiente Dinámico local.',

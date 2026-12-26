@@ -113,7 +113,7 @@ describe('Mejoras maestras Visión ICLVD', () => {
     expect(received.map((c) => c.action)).toEqual(['remote-select-song', 'remote-project-bible']);
   });
 
-  it('corrige créditos de Guifforf Diaz a Guiffor Diaz y sincroniza versión 1.0.3', async () => {
+  it('corrige créditos de Guifforf Diaz a Guiffor Diaz y sincroniza versión con package.json', async () => {
     const root = path.resolve(process.cwd());
     const files = [
       'package.json',
@@ -127,23 +127,23 @@ describe('Mejoras maestras Visión ICLVD', () => {
     }
 
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-    expect(pkg.version).toBe('1.0.3');
+    const ver = pkg.version;
 
     const docsHtml = fs.readFileSync(path.join(root, 'docs/index.html'), 'utf8');
-    expect(docsHtml).toContain('v1.0.3');
+    expect(docsHtml).toContain(`v${ver}`);
 
     const docsCfg = fs.readFileSync(path.join(root, 'docs/config.js'), 'utf8');
-    expect(docsCfg).toContain("tag: 'v1.0.3'");
+    expect(docsCfg).toContain(`tag: 'v${ver}'`);
 
     const { CURRENT_RELEASE_INFO } = await import('../src/data/whatsNew');
-    expect(CURRENT_RELEASE_INFO.version).toBe('1.0.3');
+    expect(CURRENT_RELEASE_INFO.version).toBe(ver);
 
     const versionManifest = JSON.parse(fs.readFileSync(path.join(root, 'docs/version.json'), 'utf8'));
-    expect(versionManifest.version).toBe('1.0.3');
-    expect(versionManifest.tag).toBe('v1.0.3');
+    expect(versionManifest.version).toBe(ver);
+    expect(versionManifest.tag).toBe(`v${ver}`);
     expect(versionManifest.downloadUrl).toBe('https://vision-iclvd.vercel.app/');
-    expect(versionManifest.downloads?.win).toContain('Vision-ICLVD-Setup-1.0.3.exe');
-    expect(versionManifest.releaseNotes).toContain('v1.0.3');
+    expect(versionManifest.downloads?.win).toContain(`Vision-ICLVD-Setup-${ver}.exe`);
+    expect(versionManifest.releaseNotes).toContain(`v${ver}`);
 
     const vercelCfg = JSON.parse(fs.readFileSync(path.join(root, 'docs/vercel.json'), 'utf8'));
     const verRule = (vercelCfg.headers || []).find((h) => h.source === '/version.json');

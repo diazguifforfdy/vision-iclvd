@@ -11,22 +11,22 @@ window.VISION_CONFIG = {
 
   // Versión de respaldo si GitHub API alcanza límite de consultas en la red del visitante
   fallbackRelease: {
-    tag: 'v1.0.3',
-    name: 'Vision ICLVD v1.0.3 — Fondos Offline, Extracción en Cascada, Persistencia en Mensajes y Remoto WiFi',
-    date: '2026-12-17',
+    tag: 'v1.0.4',
+    name: 'Vision ICLVD v1.0.4 — Seguridad, Estabilidad, Modularización e IA Híbrida Multi-Proveedor',
+    date: '2026-12-24',
     sizeMB: '150.0 MB',
     downloadUrl:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.3/Vision-ICLVD-Setup-1.0.3.exe',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.4/Vision-ICLVD-Setup-1.0.4.exe',
     winExe:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.3/Vision-ICLVD-Setup-1.0.3.exe',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.4/Vision-ICLVD-Setup-1.0.4.exe',
     macArmDmg:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.3/Vision-ICLVD-1.0.3-arm64.dmg',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.4/Vision-ICLVD-1.0.4-arm64.dmg',
     macIntelDmg:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.3/Vision-ICLVD-1.0.3.dmg',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.4/Vision-ICLVD-1.0.4.dmg',
     linuxAppImage:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.3/Vision-ICLVD-1.0.3.AppImage',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.4/Vision-ICLVD-1.0.4.AppImage',
     releaseUrl:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/tag/v1.0.3',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/tag/v1.0.4',
   },
 
   // === ENLACES DE TU COMUNIDAD Y SOPORTE ===
