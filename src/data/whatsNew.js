@@ -5,14 +5,18 @@ export const CURRENT_RELEASE_INFO = {
   titulo: 'Vision ICLVD v1.0.6',
   subtitulo: 'Transcripción IA más limpia, fallback instantáneo ante límite 429 y ayuda rápida para ManyCam',
   puedesHacer: [
-    'Copiar en 1 clic la URL local (127.0.0.1) y el CSS transparente para configurar /stream-overlay en ManyCam sin fondo blanco.',
     'Recibir sugerencias de Alabanzas, Biblia y Mensajes más limpias gracias al nuevo filtro anti-alucinaciones de Whisper en música y silencio.',
+    'Seguir escuchando y transcribiendo sin cortes gracias al salto inmediato a Whisper Local ante errores HTTP 429 de Groq o del proxy.',
+    'Copiar en 1 clic la URL local (127.0.0.1) para conectar /stream-overlay en ManyCam u OBS aunque cambie la IP de WiFi.',
+    'Copiar en 1 clic el CSS transparente listo para pegar en ManyCam y eliminar el fondo blanco del overlay.',
   ],
   correcciones: [
     'Salto inmediato a Whisper Local ante errores HTTP 429 de Groq o del proxy, sin detener la escucha ni la transcripción durante el culto.',
+    'Eliminadas frases inventadas por Whisper durante música o silencio (ej. "gracias por ver el video", "suscríbete al canal", ">> Y").',
   ],
   tenEnCuenta: [
     'Tus alabanzas propias, correcciones e imágenes locales siguen resguardadas fuera de la carpeta de instalación (userData) al actualizar.',
+    'En ManyCam, reemplaza el campo "Código CSS" por el CSS transparente que copia el botón de Consola de Servicio para que el fondo no se vea blanco.',
   ],
 };
 
