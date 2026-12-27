@@ -1,22 +1,22 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.0.6',
-  titulo: 'Vision ICLVD v1.0.6',
-  subtitulo: 'Transcripción IA más limpia, fallback instantáneo ante límite 429 y ayuda rápida para ManyCam',
+  version: '1.0.7',
+  titulo: 'Vision ICLVD v1.0.7',
+  subtitulo: 'Transcripción Cloud fluida (8–12 s) y endurecimiento de seguridad, audio y UI en módulos v1.0.5',
   puedesHacer: [
-    'Recibir sugerencias de Alabanzas, Biblia y Mensajes más limpias gracias al nuevo filtro anti-alucinaciones de Whisper en música y silencio.',
-    'Seguir escuchando y transcribiendo sin cortes gracias al salto inmediato a Whisper Local ante errores HTTP 429 de Groq o del proxy.',
-    'Copiar en 1 clic la URL local (127.0.0.1) para conectar /stream-overlay en ManyCam u OBS aunque cambie la IP de WiFi.',
-    'Copiar en 1 clic el CSS transparente listo para pegar en ManyCam y eliminar el fondo blanco del overlay.',
+    'Transcribir oraciones completas de forma más fluida con Whisper Cloud (ventanas de 8–12 s) evitando errores HTTP 429 en Groq.',
+    'Usar los Pads de Adoración con limitador integrado para evitar saturación (clipping) al cambiar de tono rápidamente.',
+    'Agregar notas opcionales directamente en cada Especial dentro de Plan de Servicio y ver el estado de licencia Pro actualizado al instante.',
+    'Recibir traducciones en vivo más estables en /traducir con cambio inmediato de idioma y reconexión progresiva.',
   ],
   correcciones: [
-    'Salto inmediato a Whisper Local ante errores HTTP 429 de Groq o del proxy, sin detener la escucha ni la transcripción durante el culto.',
-    'Eliminadas frases inventadas por Whisper durante música o silencio (ej. "gracias por ver el video", "suscríbete al canal", ">> Y").',
+    'Endurecimiento del proxy Cloudflare (lista blanca en targetLang, validación real de tamaño de audio, CORS y hash SHA-256).',
+    'Prevención de doble envío y auto-scroll inteligente en Mensajería Interna WiFi (ChatIntercomView).',
   ],
   tenEnCuenta: [
     'Tus alabanzas propias, correcciones e imágenes locales siguen resguardadas fuera de la carpeta de instalación (userData) al actualizar.',
-    'En ManyCam, reemplaza el campo "Código CSS" por el CSS transparente que copia el botón de Consola de Servicio para que el fondo no se vea blanco.',
+    'Si deseas actualizar también tu proxy Cloudflare en producción, vuelve a ejecutar "npx wrangler deploy" en cloud/ai-proxy.',
   ],
 };
 

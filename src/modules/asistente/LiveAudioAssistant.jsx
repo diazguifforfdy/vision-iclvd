@@ -1099,13 +1099,17 @@ export default function LiveAudioAssistant({
 
       mr.start();
 
+      const cloudMinMs = 8000;
+      const cloudMaxMs = 12000;
+      const cloudSilenceTicks = Math.max(6, prof.silenceTicksNeeded);
+
       recorderCheckRef.current = setInterval(() => {
         if (mr.state !== 'recording') return;
         const elapsed = Date.now() - startedAt;
         if (currentEnergyRef.current < prof.silenceThreshold) silenceTicks += 1;
         else silenceTicks = 0;
 
-        if ((elapsed >= prof.minMs && silenceTicks >= prof.silenceTicksNeeded) || elapsed >= prof.maxMs) {
+        if ((elapsed >= cloudMinMs && silenceTicks >= cloudSilenceTicks) || elapsed >= cloudMaxMs) {
           try { mr.stop(); } catch { /* ignore */ }
         }
       }, 180);

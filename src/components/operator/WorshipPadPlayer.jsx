@@ -18,7 +18,7 @@ const PAD_KEYS = [
 ];
 
 // Crea una voz de pad cálido (tónica + quinta + octava filtradas) con crossfade suave
-function createPadVoice(ctx, masterGain, baseFreq) {
+function createPadVoice(ctx, masterGain, baseFreq, timersSet) {
   const voiceGain = ctx.createGain();
   voiceGain.gain.setValueAtTime(0.0001, ctx.currentTime);
 
@@ -45,7 +45,7 @@ function createPadVoice(ctx, masterGain, baseFreq) {
     osc.connect(g);
     g.connect(filter);
     osc.start();
-    return osc;
+    return { osc, gain: g };
   });
 
   filter.connect(voiceGain);
@@ -63,12 +63,14 @@ function createPadVoice(ctx, masterGain, baseFreq) {
       voiceGain.gain.cancelScheduledValues(now);
       voiceGain.gain.setValueAtTime(Math.max(0.0001, voiceGain.gain.value), now);
       voiceGain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-      window.setTimeout(() => {
-        oscs.forEach((o) => {
-          try { o.stop(); o.disconnect(); } catch { /* ignore */ }
+      const tid = window.setTimeout(() => {
+        timersSet?.delete(tid);
+        oscs.forEach(({ osc, gain }) => {
+          try { osc.stop(); osc.disconnect(); gain.disconnect(); } catch { /* ignore */ }
         });
         try { filter.disconnect(); voiceGain.disconnect(); } catch { /* ignore */ }
       }, Math.ceil((duration + 0.25) * 1000));
+      timersSet?.add(tid);
     },
   };
 }
@@ -81,23 +83,33 @@ export default function WorshipPadPlayer() {
   const ctxRef = useRef(null);
   const masterRef = useRef(null);
   const voiceRef = useRef(null);
+  const timersRef = useRef(new Set());
 
-  const ensureAudio = useCallback(() => {
-    if (ctxRef.current) {
-      if (ctxRef.current.state === 'suspended') {
-        ctxRef.current.resume().catch(() => {});
-      }
-      return { ctx: ctxRef.current, master: masterRef.current };
+  const ensureAudio = useCallback(async () => {
+    if (!ctxRef.current) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      const ctx = new AudioCtx();
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(volume, ctx.currentTime);
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.setValueAtTime(-6, ctx.currentTime);
+      limiter.knee.setValueAtTime(12, ctx.currentTime);
+      limiter.ratio.setValueAtTime(8, ctx.currentTime);
+      master.connect(limiter);
+      limiter.connect(ctx.destination);
+      ctxRef.current = ctx;
+      masterRef.current = master;
     }
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return null;
-    const ctx = new AudioCtx();
-    const master = ctx.createGain();
-    master.gain.setValueAtTime(volume, ctx.currentTime);
-    master.connect(ctx.destination);
-    ctxRef.current = ctx;
-    masterRef.current = master;
-    return { ctx, master };
+    if (ctxRef.current.state === 'suspended') {
+      try {
+        await ctxRef.current.resume();
+      } catch {
+        return null;
+      }
+    }
+    if (ctxRef.current.state !== 'running') return null;
+    return { ctx: ctxRef.current, master: masterRef.current };
   }, [volume]);
 
   useEffect(() => {
@@ -115,14 +127,14 @@ export default function WorshipPadPlayer() {
     setPlaying(false);
   }, []);
 
-  const startKey = useCallback((keyId) => {
+  const startKey = useCallback(async (keyId) => {
     const target = PAD_KEYS.find((k) => k.id === keyId) || PAD_KEYS[0];
-    const audio = ensureAudio();
+    const audio = await ensureAudio();
     if (!audio) return;
     if (voiceRef.current) {
       voiceRef.current.fadeOutAndStop(1.6);
     }
-    const voice = createPadVoice(audio.ctx, audio.master, target.freq);
+    const voice = createPadVoice(audio.ctx, audio.master, target.freq, timersRef.current);
     voice.fadeIn(1.6);
     voiceRef.current = voice;
     setSelectedKey(target.id);
@@ -142,12 +154,15 @@ export default function WorshipPadPlayer() {
   };
 
   useEffect(() => {
+    const timers = timersRef.current;
     return () => {
       if (voiceRef.current) {
         try { voiceRef.current.fadeOutAndStop(0.2); } catch { /* ignore */ }
       }
+      timers.forEach((tid) => window.clearTimeout(tid));
+      timers.clear();
       if (ctxRef.current) {
-        try { ctxRef.current.close(); } catch { /* ignore */ }
+        try { ctxRef.current.close().catch(() => {}); } catch { /* ignore */ }
       }
     };
   }, []);

@@ -1,5 +1,7 @@
 // Utilidades de licencia Vision Pro (el proxy Cloudflare valida el token en servidor).
-export const VISION_PRO_PROXY_BASE = 'https://vision-iclvd-ai-proxy.diazguiffor.workers.dev';
+export const VISION_PRO_PROXY_BASE =
+  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_VISION_PRO_PROXY_BASE) ||
+  'https://vision-iclvd-ai-proxy.diazguiffor.workers.dev';
 export const VISION_PRO_TRANSCRIBE_URL = `${VISION_PRO_PROXY_BASE}/api/ai/transcribe`;
 export const VISION_PRO_SUMMARIZE_URL = `${VISION_PRO_PROXY_BASE}/api/ai/summarize`;
 export const VISION_PRO_TRANSLATE_URL = `${VISION_PRO_PROXY_BASE}/api/ai/translate`;

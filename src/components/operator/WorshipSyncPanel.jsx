@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Users, Music, Plus, Trash2, Check, Copy, Sparkles, Clock, X,
 } from 'lucide-react';
@@ -63,15 +63,38 @@ export default function WorshipSyncPanel({
   const [eqRol, setEqRol] = useState('');
 
   const [copied, setCopied] = useState(false);
-  const proActive = Boolean(getProLicenseToken());
+  const [proActive, setProActive] = useState(() => Boolean(getProLicenseToken()));
+  const copyTimerRef = useRef(null);
 
   useEffect(() => {
-    try { window.localStorage.setItem(ESPECIALES_KEY, JSON.stringify(especiales)); } catch { /* ignore */ }
-  }, [especiales]);
+    const syncPro = () => setProActive(Boolean(getProLicenseToken()));
+    window.addEventListener('vision-pro-license-changed', syncPro);
+    window.addEventListener('storage', syncPro);
+    return () => {
+      window.removeEventListener('vision-pro-license-changed', syncPro);
+      window.removeEventListener('storage', syncPro);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
-    try { window.localStorage.setItem(EQUIPO_KEY, JSON.stringify(equipo)); } catch { /* ignore */ }
-  }, [equipo]);
+    try {
+      window.localStorage.setItem(ESPECIALES_KEY, JSON.stringify(especiales));
+    } catch {
+      onNotify?.('No se pudieron guardar los especiales (almacenamiento lleno).');
+    }
+  }, [especiales, onNotify]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(EQUIPO_KEY, JSON.stringify(equipo));
+    } catch {
+      onNotify?.('No se pudo guardar el equipo (almacenamiento lleno).');
+    }
+  }, [equipo, onNotify]);
+
+  const makeId = () =>
+    (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
 
   const agregarEspecial = (e) => {
     e.preventDefault();
@@ -80,7 +103,7 @@ export default function WorshipSyncPanel({
     setEspeciales((prev) => [
       ...prev,
       {
-        id: String(Date.now()),
+        id: makeId(),
         persona: espPersona.trim() || 'Invitado',
         cancion,
         tono: espTono.trim(),
@@ -100,7 +123,7 @@ export default function WorshipSyncPanel({
     setEquipo((prev) => [
       ...prev,
       {
-        id: String(Date.now()),
+        id: makeId(),
         nombre,
         rol: eqRol.trim() || 'Músico',
         estado: 'pendiente',
@@ -163,7 +186,8 @@ export default function WorshipSyncPanel({
       await navigator.clipboard.writeText(text);
       setCopied(true);
       onNotify?.('Convocatoria lista y copiada para WhatsApp.');
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
     } catch {
       onNotify?.('No se pudo copiar automáticamente.');
     }
@@ -239,9 +263,17 @@ export default function WorshipSyncPanel({
               disabled={!espCancion.trim()}
               className="sm:col-span-1 h-8 rounded-lg bg-amber-600 hover:bg-amber-500 text-white flex items-center justify-center transition disabled:opacity-40"
               title="Agregar especial"
+              aria-label="Agregar especial"
             >
               <Plus size={14} />
             </button>
+            <input
+              value={espNotas}
+              onChange={(e) => setEspNotas(e.target.value)}
+              placeholder="Nota opcional (ej. solo pista, inicia en coro...)"
+              aria-label="Notas del especial"
+              className="sm:col-span-12 h-8 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 text-xs text-zinc-200 placeholder-zinc-500 outline-none focus:border-amber-500"
+            />
           </form>
 
           {especiales.length === 0 ? (

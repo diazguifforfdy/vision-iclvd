@@ -1,3 +1,17 @@
+## Vision ICLVD v1.0.7 — Transcripción Cloud Fluida (8–12 s) y Auditoría de Seguridad/Estabilidad
+
+- **IA en Vivo (Whisper Cloud / Groq):**
+  - Ventanas de envío ajustadas a **8 s – 12 s** para transcribir oraciones completas de forma más fluida y evitar errores **`HTTP 429`** por exceso de peticiones por minuto en Groq.
+- **Seguridad del Proxy Cloud (`cloud/ai-proxy/worker.js`):**
+  - Lista blanca estricta en `targetLang`, validación real de `file.size`, soporte CORS/`OPTIONS`, conteo de bytes UTF-8, `clientId` por hash SHA-256 y mejor manejo de errores.
+- **Estabilidad y UI/UX en módulos nuevos:**
+  - **`traducir-ui.html`:** polling no solapado con timeout y backoff, re-render inmediato al cambiar idioma, `localStorage` seguro y mejoras móviles/ARIA.
+  - **`WorshipPadPlayer`:** limitador (`DynamicsCompressorNode`) contra clipping en cambios rápidos de tono y limpieza completa de nodos/timers Web Audio.
+  - **`ChatIntercomView` & `WorshipSyncPanel`:** prevención de doble envío, auto-scroll inteligente, sincronización de licencia Pro en vivo y campo de notas en Especiales.
+  - **`proLicense.js`:** override opcional de URL de proxy vía variable de entorno.
+
+---
+
 ## Vision ICLVD v1.0.6 — Transcripción IA más limpia, fallback instantáneo 429 y ayuda ManyCam
 
 - **Asistente IA en Vivo (Alabanzas / Biblia / Mensajes):**

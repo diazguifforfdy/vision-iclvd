@@ -2,7 +2,7 @@
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Vision ICLVD · Traducción en Vivo</title>
     <style>
       :root {
@@ -22,6 +22,7 @@
         font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
         display: flex;
         flex-direction: column;
+        padding-bottom: env(safe-area-inset-bottom, 0px);
       }
       header {
         position: sticky;
@@ -30,7 +31,7 @@
         background: rgba(7, 10, 15, 0.92);
         backdrop-filter: blur(10px);
         border-bottom: 1px solid var(--border);
-        padding: 12px 16px;
+        padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px;
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -44,9 +45,14 @@
         color: var(--text);
         border: 1px solid var(--border);
         border-radius: 10px;
-        padding: 7px 10px;
+        padding: 8px 12px;
+        min-height: 44px;
         font-size: 13px;
         font-weight: 600;
+      }
+      select:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
       }
       main {
         flex: 1;
@@ -80,7 +86,7 @@
         font-weight: 600;
       }
       .meta {
-        font-size: 10px;
+        font-size: 11px;
         color: var(--muted);
         margin-bottom: 4px;
         display: flex;
@@ -98,7 +104,7 @@
     <header>
       <div>
         <div class="title">VISION ICLVD · LIVE TRANSLATION</div>
-        <div class="sub" id="status">Conectando con cabina...</div>
+        <div class="sub" id="status" role="status" aria-live="polite">Conectando con cabina...</div>
       </div>
       <select id="lang" aria-label="Idioma de traducción">
         <option value="English">English</option>
@@ -112,7 +118,7 @@
       <div class="notice">
         Traducción automática de apoyo en vivo. Las citas bíblicas oficiales prevalecen sobre cualquier traducción automática.
       </div>
-      <div id="feed">
+      <div id="feed" aria-live="polite">
         <div class="empty">Esperando la predicación en vivo desde cabina...</div>
       </div>
     </main>
@@ -121,43 +127,69 @@
       const statusEl = document.getElementById('status');
       const feedEl = document.getElementById('feed');
 
-      const savedLang = localStorage.getItem('vision_translate_lang');
-      if (savedLang) langSelect.value = savedLang;
+      function esc(val) {
+        return String(val || '').replace(/[&<>"']/g, (c) => (
+          { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+        ));
+      }
+
+      let lastItems = [];
+      let retryDelay = 2500;
+
+      try {
+        const savedLang = localStorage.getItem('vision_translate_lang');
+        if (savedLang && Array.from(langSelect.options).some((o) => o.value === savedLang)) {
+          langSelect.value = savedLang;
+        }
+      } catch {}
+
       langSelect.addEventListener('change', () => {
-        localStorage.setItem('vision_translate_lang', langSelect.value);
+        try {
+          localStorage.setItem('vision_translate_lang', langSelect.value);
+        } catch {}
+        render(lastItems);
       });
 
       function render(items) {
-        if (!Array.isArray(items) || items.length === 0) {
+        lastItems = Array.isArray(items) ? items : [];
+        if (lastItems.length === 0) {
           feedEl.innerHTML = '<div class="empty">Esperando la predicación en vivo desde cabina...</div>';
           return;
         }
-        const recent = items.slice(-20).reverse();
+        const activeLang = esc(langSelect.value);
+        const recent = lastItems.slice(-20).reverse();
         feedEl.innerHTML = recent.map((it, i) => {
           const text = (it.translations && it.translations[langSelect.value]) || it.text || '';
-          const esc = String(text).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-          const hora = String(it.hora || '').replace(/[<>&]/g, '');
-          return `<div class="card ${i === 0 ? 'latest' : ''}"><div class="meta"><span>${langSelect.value}</span><span>${hora}</span></div><div>${esc}</div></div>`;
+          return `<div class="card ${i === 0 ? 'latest' : ''}"><div class="meta"><span>${activeLang}</span><span>${esc(it.hora || '')}</span></div><div>${esc(text)}</div></div>`;
         }).join('');
       }
 
       async function poll() {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 4000);
         try {
-          const res = await fetch('/api/translations', { cache: 'no-store' });
+          const res = await fetch('/api/translations', { cache: 'no-store', signal: controller.signal });
           if (res.ok) {
             const data = await res.json();
             statusEl.textContent = 'Conectado · en vivo';
             render(data.items || []);
+            retryDelay = 2500;
           } else {
-            statusEl.textContent = 'Esperando señal de cabina...';
+            statusEl.textContent = res.status === 401
+              ? 'Requiere PIN de cabina para ver la traducción.'
+              : 'Esperando señal de cabina...';
+            retryDelay = 4000;
           }
         } catch {
           statusEl.textContent = 'Reconectando con la red WiFi...';
+          retryDelay = Math.min(8000, retryDelay + 1500);
+        } finally {
+          clearTimeout(timer);
+          setTimeout(poll, retryDelay);
         }
       }
 
       poll();
-      setInterval(poll, 2500);
     </script>
   </body>
 </html>

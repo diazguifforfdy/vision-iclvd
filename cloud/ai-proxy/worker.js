@@ -7,21 +7,43 @@
 // - GROQ_API_KEY       : opcional (primario STT + respaldo LLM)
 // - GEMINI_API_KEY     : opcional (primario LLM para resúmenes largos)
 // - OPENAI_API_KEY     : opcional (respaldo final STT + LLM)
+// - ALLOWED_ORIGIN     : opcional (ej: "https://vision-iclvd.vercel.app" para CORS restringido)
 
 const RATE_WINDOW_MS = 60 * 1000;
 const RATE_MAX_STT_PER_MIN = 25;
 const RATE_MAX_SUMMARY_PER_MIN = 6;
+const RATE_MAX_TRANSLATE_PER_MIN = 40;
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB por chunk
 const MAX_JSON_BYTES = 256 * 1024; // 256 KB
 
+const ALLOWED_TARGET_LANGS = new Set(['English', 'Portuguese', 'French', 'German', 'Italian']);
+const ALLOWED_ROLES = new Set(['system', 'user', 'assistant']);
+const ALLOWED_AUDIO_MIMES = /^(?:audio\/(?:webm|wav|mpeg|mp3|ogg|mp4|m4a|flac)|application\/octet-stream)/i;
+
+const textEncoder = new TextEncoder();
 const rateBuckets = new Map();
 
-function jsonResponse(data, status = 200) {
+function corsHeaders(request, env) {
+  const origin = request?.headers?.get('Origin') || '';
+  const allowedOrigin = String(env?.ALLOWED_ORIGIN || '').trim();
+  const headers = {
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+  };
+  if (allowedOrigin && origin === allowedOrigin) {
+    headers['Access-Control-Allow-Origin'] = allowedOrigin;
+    headers['Vary'] = 'Origin';
+  }
+  return headers;
+}
+
+function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      ...extraHeaders,
     },
   });
 }
@@ -29,15 +51,26 @@ function jsonResponse(data, status = 200) {
 function constantTimeEqual(a, b) {
   const sA = String(a || '');
   const sB = String(b || '');
-  if (sA.length !== sB.length) return false;
-  let diff = 0;
-  for (let i = 0; i < sA.length; i += 1) {
-    diff |= sA.charCodeAt(i) ^ sB.charCodeAt(i);
+  const len = Math.max(sA.length, sB.length);
+  let diff = sA.length ^ sB.length;
+  for (let i = 0; i < len; i += 1) {
+    diff |= (sA.charCodeAt(i) || 0) ^ (sB.charCodeAt(i) || 0);
   }
   return diff === 0;
 }
 
-function verifyLicense(request, env) {
+async function hashClientId(token) {
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', textEncoder.encode(token));
+    return Array.from(new Uint8Array(digest).slice(0, 12))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    return token.slice(0, 48);
+  }
+}
+
+async function verifyLicense(request, env) {
   const auth = request.headers.get('Authorization') || '';
   const match = auth.match(/^Bearer\s+(.+)$/i);
   if (!match) return null;
@@ -48,7 +81,7 @@ function verifyLicense(request, env) {
   const allowedList = allowedRaw.split(',').map((t) => t.trim()).filter(Boolean);
   for (const allowed of allowedList) {
     if (constantTimeEqual(token, allowed)) {
-      return token.slice(0, 24);
+      return hashClientId(token);
     }
   }
   return null;
@@ -81,22 +114,36 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   }
 }
 
-async function handleTranscribe(request, env, clientId) {
+async function handleTranscribe(request, env, clientId, extraHeaders) {
   if (!checkRateLimit(`stt:${clientId}`, RATE_MAX_STT_PER_MIN)) {
-    return jsonResponse({ ok: false, error: 'Límite por minuto alcanzado. Reintenta en unos segundos.' }, 429);
+    return jsonResponse({ ok: false, error: 'Límite por minuto alcanzado. Reintenta en unos segundos.' }, 429, extraHeaders);
   }
 
   const contentLength = Number(request.headers.get('content-length') || 0);
   if (contentLength > MAX_AUDIO_BYTES) {
-    return jsonResponse({ ok: false, error: 'El fragmento de audio excede 10 MB.' }, 413);
+    return jsonResponse({ ok: false, error: 'El fragmento de audio excede 10 MB.' }, 413, extraHeaders);
   }
 
-  const incomingForm = await request.formData();
+  let incomingForm;
+  try {
+    incomingForm = await request.formData();
+  } catch {
+    return jsonResponse({ ok: false, error: 'Formulario multipart inválido.' }, 400, extraHeaders);
+  }
+
   const file = incomingForm.get('file');
   if (!file || typeof file === 'string') {
-    return jsonResponse({ ok: false, error: 'Falta archivo de audio.' }, 400);
+    return jsonResponse({ ok: false, error: 'Falta archivo de audio.' }, 400, extraHeaders);
   }
-  const language = String(incomingForm.get('language') || 'es');
+  if (Number(file.size || 0) > MAX_AUDIO_BYTES) {
+    return jsonResponse({ ok: false, error: 'El archivo de audio excede 10 MB.' }, 413, extraHeaders);
+  }
+  if (file.type && !ALLOWED_AUDIO_MIMES.test(file.type)) {
+    return jsonResponse({ ok: false, error: 'Formato de audio no permitido.' }, 400, extraHeaders);
+  }
+
+  const rawLang = String(incomingForm.get('language') || 'es').trim().toLowerCase();
+  const language = /^[a-z]{2}(?:-[a-z]{2})?$/.test(rawLang) || rawLang === 'auto' ? rawLang : 'es';
   const prompt = String(incomingForm.get('prompt') || '').slice(0, 800);
 
   const providers = [];
@@ -118,7 +165,7 @@ async function handleTranscribe(request, env, clientId) {
   }
 
   if (!providers.length) {
-    return jsonResponse({ ok: false, error: 'Proxy sin proveedores STT configurados.' }, 503);
+    return jsonResponse({ ok: false, error: 'Proxy sin proveedores STT configurados.' }, 503, extraHeaders);
   }
 
   let lastError = 'Error al transcribir.';
@@ -141,34 +188,38 @@ async function handleTranscribe(request, env, clientId) {
         continue;
       }
       const data = await resp.json();
-      return jsonResponse({ ok: true, provider: p.name, text: String(data.text || '').trim() });
-    } catch {
+      return jsonResponse({ ok: true, provider: p.name, text: String(data.text || '').trim() }, 200, extraHeaders);
+    } catch (err) {
+      console.error(`[proxy:stt:${p.name}]`, err?.name || 'error');
       lastError = `Timeout/error en ${p.name}`;
     }
   }
-  return jsonResponse({ ok: false, shouldFallback: true, error: lastError }, 502);
+  return jsonResponse({ ok: false, shouldFallback: true, error: lastError }, 502, extraHeaders);
 }
 
-async function handleSummarize(request, env, clientId) {
+async function handleSummarize(request, env, clientId, extraHeaders) {
   if (!checkRateLimit(`sum:${clientId}`, RATE_MAX_SUMMARY_PER_MIN)) {
-    return jsonResponse({ ok: false, error: 'Límite de resúmenes por minuto alcanzado.' }, 429);
+    return jsonResponse({ ok: false, error: 'Límite de resúmenes por minuto alcanzado.' }, 429, extraHeaders);
   }
 
   const rawText = await request.text();
-  if (rawText.length > MAX_JSON_BYTES) {
-    return jsonResponse({ ok: false, error: 'Payload demasiado grande.' }, 413);
+  if (textEncoder.encode(rawText).byteLength > MAX_JSON_BYTES) {
+    return jsonResponse({ ok: false, error: 'Payload demasiado grande.' }, 413, extraHeaders);
   }
 
   let payload;
   try {
     payload = JSON.parse(rawText || '{}');
   } catch {
-    return jsonResponse({ ok: false, error: 'JSON inválido.' }, 400);
+    return jsonResponse({ ok: false, error: 'JSON inválido.' }, 400, extraHeaders);
   }
 
-  const messages = Array.isArray(payload.messages) ? payload.messages : [];
+  const rawMessages = Array.isArray(payload.messages) ? payload.messages : [];
+  const messages = rawMessages
+    .filter((m) => m && ALLOWED_ROLES.has(m.role) && typeof m.content === 'string' && m.content.trim())
+    .map((m) => ({ role: m.role, content: m.content }));
   if (!messages.length) {
-    return jsonResponse({ ok: false, error: 'Falta campo messages.' }, 400);
+    return jsonResponse({ ok: false, error: 'Falta campo messages válido.' }, 400, extraHeaders);
   }
 
   const chain = [];
@@ -177,15 +228,17 @@ async function handleSummarize(request, env, clientId) {
   if (env.OPENAI_API_KEY) chain.push({ name: 'openai', type: 'openai', url: 'https://api.openai.com/v1/chat/completions', key: env.OPENAI_API_KEY, model: 'gpt-4o-mini' });
 
   if (!chain.length) {
-    return jsonResponse({ ok: false, error: 'Proxy sin proveedores LLM configurados.' }, 503);
+    return jsonResponse({ ok: false, error: 'Proxy sin proveedores LLM configurados.' }, 503, extraHeaders);
   }
 
   let lastError = 'Error al generar resumen.';
   for (const p of chain) {
     try {
       if (p.type === 'gemini') {
-        const systemMsg = messages.find((m) => m.role === 'system')?.content || '';
-        const userMsg = messages.find((m) => m.role === 'user')?.content || '';
+        const systemMsg = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+        const userContents = messages
+          .filter((m) => m.role !== 'system')
+          .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
         const resp = await fetchWithTimeout(
           `https://generativelanguage.googleapis.com/v1beta/models/${p.model}:generateContent`,
           {
@@ -193,7 +246,7 @@ async function handleSummarize(request, env, clientId) {
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': p.key },
             body: JSON.stringify({
               ...(systemMsg ? { systemInstruction: { parts: [{ text: systemMsg }] } } : {}),
-              contents: [{ role: 'user', parts: [{ text: userMsg }] }],
+              contents: userContents,
               generationConfig: { temperature: 0.3, maxOutputTokens: 900 },
             }),
           },
@@ -205,7 +258,7 @@ async function handleSummarize(request, env, clientId) {
         }
         const json = await resp.json();
         const text = (json?.candidates?.[0]?.content?.parts || []).map((part) => part?.text || '').join('').trim();
-        if (text) return jsonResponse({ ok: true, provider: 'gemini', model: p.model, summary: text });
+        if (text) return jsonResponse({ ok: true, provider: 'gemini', model: p.model, summary: text }, 200, extraHeaders);
         lastError = 'Gemini devolvió respuesta vacía.';
         continue;
       }
@@ -225,38 +278,41 @@ async function handleSummarize(request, env, clientId) {
       }
       const json = await resp.json();
       const text = String(json?.choices?.[0]?.message?.content || '').trim();
-      if (text) return jsonResponse({ ok: true, provider: p.name, model: p.model, summary: text });
+      if (text) return jsonResponse({ ok: true, provider: p.name, model: p.model, summary: text }, 200, extraHeaders);
       lastError = `${p.name} devolvió respuesta vacía.`;
-    } catch {
+    } catch (err) {
+      console.error(`[proxy:sum:${p.name}]`, err?.name || 'error');
       lastError = `Timeout/error en ${p.name}`;
     }
   }
 
-  return jsonResponse({ ok: false, error: lastError }, 502);
+  return jsonResponse({ ok: false, error: lastError }, 502, extraHeaders);
 }
 
-const RATE_MAX_TRANSLATE_PER_MIN = 40;
-
-async function handleTranslate(request, env, clientId) {
+async function handleTranslate(request, env, clientId, extraHeaders) {
   if (!checkRateLimit(`tr:${clientId}`, RATE_MAX_TRANSLATE_PER_MIN)) {
-    return jsonResponse({ ok: false, error: 'Límite de traducción por minuto alcanzado.' }, 429);
+    return jsonResponse({ ok: false, error: 'Límite de traducción por minuto alcanzado.' }, 429, extraHeaders);
   }
 
   let body;
   try {
     const raw = await request.text();
-    if (raw.length > MAX_JSON_BYTES) {
-      return jsonResponse({ ok: false, error: 'Payload demasiado grande.' }, 413);
+    if (textEncoder.encode(raw).byteLength > MAX_JSON_BYTES) {
+      return jsonResponse({ ok: false, error: 'Payload demasiado grande.' }, 413, extraHeaders);
     }
     body = JSON.parse(raw);
   } catch {
-    return jsonResponse({ ok: false, error: 'JSON inválido.' }, 400);
+    return jsonResponse({ ok: false, error: 'JSON inválido.' }, 400, extraHeaders);
   }
 
   const text = String(body?.text || '').trim().slice(0, 1200);
-  const targetLang = String(body?.targetLang || 'English').trim().slice(0, 40);
+  const rawLang = String(body?.targetLang || 'English').trim();
+  if (!ALLOWED_TARGET_LANGS.has(rawLang)) {
+    return jsonResponse({ ok: false, error: 'Idioma de destino no permitido.' }, 400, extraHeaders);
+  }
+  const targetLang = rawLang;
   if (!text) {
-    return jsonResponse({ ok: false, error: 'Falta texto a traducir.' }, 400);
+    return jsonResponse({ ok: false, error: 'Falta texto a traducir.' }, 400, extraHeaders);
   }
 
   const systemPrompt = [
@@ -282,7 +338,7 @@ async function handleTranslate(request, env, clientId) {
   }
 
   if (!chain.length) {
-    return jsonResponse({ ok: false, error: 'Proxy sin proveedores LLM configurados.' }, 503);
+    return jsonResponse({ ok: false, error: 'Proxy sin proveedores LLM configurados.' }, 503, extraHeaders);
   }
 
   let lastError = 'Error al traducir.';
@@ -305,7 +361,7 @@ async function handleTranslate(request, env, clientId) {
         if (!resp.ok) { lastError = `Gemini HTTP ${resp.status}`; continue; }
         const json = await resp.json();
         const translated = (json?.candidates?.[0]?.content?.parts || []).map((part) => part?.text || '').join('').trim();
-        if (translated) return jsonResponse({ ok: true, provider: 'gemini', model: p.model, translation: translated });
+        if (translated) return jsonResponse({ ok: true, provider: 'gemini', model: p.model, translation: translated }, 200, extraHeaders);
         continue;
       }
 
@@ -321,18 +377,24 @@ async function handleTranslate(request, env, clientId) {
       if (!resp.ok) { lastError = `${p.name} HTTP ${resp.status}`; continue; }
       const json = await resp.json();
       const translated = String(json?.choices?.[0]?.message?.content || '').trim();
-      if (translated) return jsonResponse({ ok: true, provider: p.name, model: p.model, translation: translated });
-    } catch {
+      if (translated) return jsonResponse({ ok: true, provider: p.name, model: p.model, translation: translated }, 200, extraHeaders);
+    } catch (err) {
+      console.error(`[proxy:tr:${p.name}]`, err?.name || 'error');
       lastError = `Timeout/error en ${p.name}`;
     }
   }
 
-  return jsonResponse({ ok: false, error: lastError }, 502);
+  return jsonResponse({ ok: false, error: lastError }, 502, extraHeaders);
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const extraHeaders = corsHeaders(request, env);
+
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: extraHeaders });
+    }
 
     if (request.method === 'GET' && url.pathname === '/api/ai/health') {
       return jsonResponse({
@@ -340,28 +402,28 @@ export default {
         service: 'vision-iclvd-ai-proxy',
         sttConfigured: Boolean(env.GROQ_API_KEY || env.OPENAI_API_KEY),
         llmConfigured: Boolean(env.GEMINI_API_KEY || env.GROQ_API_KEY || env.OPENAI_API_KEY),
-      });
+      }, 200, extraHeaders);
     }
 
     if (request.method !== 'POST') {
-      return jsonResponse({ ok: false, error: 'Método no permitido.' }, 405);
+      return jsonResponse({ ok: false, error: 'Método no permitido.' }, 405, extraHeaders);
     }
 
-    const clientId = verifyLicense(request, env);
+    const clientId = await verifyLicense(request, env);
     if (!clientId) {
-      return jsonResponse({ ok: false, error: 'Token de licencia Pro inválido o faltante.' }, 401);
+      return jsonResponse({ ok: false, error: 'Token de licencia Pro inválido o faltante.' }, 401, extraHeaders);
     }
 
     if (url.pathname === '/api/ai/transcribe') {
-      return handleTranscribe(request, env, clientId);
+      return handleTranscribe(request, env, clientId, extraHeaders);
     }
     if (url.pathname === '/api/ai/summarize') {
-      return handleSummarize(request, env, clientId);
+      return handleSummarize(request, env, clientId, extraHeaders);
     }
     if (url.pathname === '/api/ai/translate') {
-      return handleTranslate(request, env, clientId);
+      return handleTranslate(request, env, clientId, extraHeaders);
     }
 
-    return jsonResponse({ ok: false, error: 'Endpoint no encontrado.' }, 404);
+    return jsonResponse({ ok: false, error: 'Endpoint no encontrado.' }, 404, extraHeaders);
   },
 };

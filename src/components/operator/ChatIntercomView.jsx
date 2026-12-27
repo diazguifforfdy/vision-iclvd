@@ -39,17 +39,34 @@ export default function ChatIntercomView({
 }) {
   const [chatChannel, setChatChannel] = useState('todos');
   const [chatInput, setChatInput] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState('');
+  const listRef = useRef(null);
   const chatEndRef = useRef(null);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = listRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    if (nearBottom) {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
   }, [messages, chatChannel]);
 
   const enviar = async (customText) => {
+    if (sending) return;
     const text = String(customText !== undefined ? customText : chatInput).trim();
     if (!text) return;
-    await onSendMessage?.({ channel: chatChannel, text });
-    if (customText === undefined) setChatInput('');
+    setSending(true);
+    setSendError('');
+    try {
+      await onSendMessage?.({ channel: chatChannel, text });
+      if (customText === undefined) setChatInput('');
+    } catch (err) {
+      setSendError(err?.message || 'No se pudo enviar el mensaje. Verifica el WiFi.');
+    } finally {
+      setSending(false);
+    }
   };
 
   const mensajesVisibles = messages.filter(
@@ -117,17 +134,19 @@ export default function ChatIntercomView({
       )}
 
       {/* Selector de canales */}
-      <div className="grid grid-cols-3 gap-2 p-3 border-b border-white/[0.06] bg-zinc-950/50 shrink-0">
+      <div role="tablist" aria-label="Canales de mensajería" className="grid grid-cols-3 gap-2 p-3 border-b border-white/[0.06] bg-zinc-950/50 shrink-0">
         {Object.entries(CHAT_CHANNEL_LABELS).map(([id, meta]) => {
           const Icon = meta.icon;
           const active = chatChannel === id;
           const count = messages.filter(
-            (m) => id === 'todos' ? true : m.channel === id
+            (m) => id === 'todos' || m.channel === id || m.channel === 'todos' || m.channel === 'cabina'
           ).length;
           return (
             <button
               key={id}
               type="button"
+              role="tab"
+              aria-selected={active}
               onClick={() => setChatChannel(id)}
               className={`inline-flex items-center justify-center gap-2 py-2 rounded-xl text-xs font-bold transition ${
                 active
@@ -166,7 +185,7 @@ export default function ChatIntercomView({
       </div>
 
       {/* Historial de mensajes */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-2.5 custom-scrollbar">
+      <div ref={listRef} role="log" aria-live="polite" className="flex-1 overflow-y-auto p-4 space-y-2.5 custom-scrollbar">
         {mensajesVisibles.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center text-zinc-500 px-6">
             <MessageSquare size={32} className="opacity-25 mb-3" />
@@ -211,6 +230,11 @@ export default function ChatIntercomView({
       </div>
 
       {/* Campo de envío */}
+      {sendError && (
+        <div role="alert" className="px-4 py-1.5 bg-red-500/10 border-t border-red-500/25 text-[11px] text-red-300 shrink-0">
+          {sendError}
+        </div>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -220,16 +244,18 @@ export default function ChatIntercomView({
       >
         <input
           value={chatInput}
+          maxLength={360}
+          aria-label="Mensaje interno para el equipo"
           onChange={(e) => setChatInput(e.target.value)}
           placeholder={`Escribe un mensaje para ${CHAT_CHANNEL_LABELS[chatChannel]?.label || 'Todos'}...`}
           className="flex-1 h-10 bg-zinc-900 border border-zinc-700 rounded-xl px-3.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-emerald-500"
         />
         <button
           type="submit"
-          disabled={!chatInput.trim()}
+          disabled={!chatInput.trim() || sending}
           className="px-4 h-10 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition disabled:opacity-40"
         >
-          <Send size={14} /> Enviar
+          <Send size={14} /> {sending ? 'Enviando...' : 'Enviar'}
         </button>
       </form>
     </div>
