@@ -4,6 +4,7 @@ import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 const {
   DEFAULT_BIBLICAL_PROMPT,
+  cleanWhisperHallucinations,
   isAllowedAiEndpoint,
   resolveChatEndpoint,
   buildSttChain,
@@ -14,6 +15,13 @@ const {
 } = require('../electron/ipc/aiAssistant.js');
 
 describe('AI Assistant Multi-Proveedor (glosario, SSRF, fallback y resumen)', () => {
+  it('filtra alucinaciones típicas de Whisper durante música o silencio', () => {
+    const raw = 'Música Aquí estamos para agradecerte, Señor. Gracias por ver el video. Suscríbete al canal. >> Y';
+    expect(cleanWhisperHallucinations(raw)).toBe('Aquí estamos para agradecerte, Señor.');
+    expect(cleanWhisperHallucinations('>> Y')).toBe('');
+    expect(cleanWhisperHallucinations('[Música]')).toBe('');
+  });
+
   it('incluye términos bíblicos clave en el glosario por defecto', () => {
     expect(DEFAULT_BIBLICAL_PROMPT).toContain('Génesis');
     expect(DEFAULT_BIBLICAL_PROMPT).toContain('Apocalipsis');

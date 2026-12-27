@@ -1062,9 +1062,10 @@ export default function LiveAudioAssistant({
               setStatusText(`Escuchando (${prof.shortLabel} · Cloud)`);
             } else if (res && res.error) {
               cloudFailStreakRef.current += 1;
+              const isRateLimit = /429/.test(String(res.error));
               if (
                 res.shouldFallback &&
-                cloudFailStreakRef.current >= 2 &&
+                (isRateLimit || cloudFailStreakRef.current >= 2) &&
                 !cloudFallbackActiveRef.current &&
                 audioCtxRef.current &&
                 captureNodeRef.current &&
@@ -1077,12 +1078,17 @@ export default function LiveAudioAssistant({
                   clearInterval(recorderCheckRef.current);
                   recorderCheckRef.current = null;
                 }
-                setStatusText('Cloud sin señal · usando Whisper Local (respaldo automático)');
-                onNotify?.('Sin conexión Cloud: cambiado automáticamente a Whisper Local para no detener el culto.');
+                const reason = isRateLimit
+                  ? 'Límite Groq alcanzado (429) · usando Whisper Local automáticamente'
+                  : 'Cloud sin señal · usando Whisper Local (respaldo automático)';
+                setStatusText(reason);
+                onNotify?.(isRateLimit
+                  ? 'Límite de cuota en la nube alcanzado: cambiado automáticamente a Whisper Local.'
+                  : 'Sin conexión Cloud: cambiado automáticamente a Whisper Local para no detener el culto.');
                 startDirectPcmLoop(audioCtxRef.current, captureNodeRef.current, audioProfile);
                 return;
               }
-              setStatusText(res.error);
+              setStatusText(isRateLimit ? 'Límite de cuota Groq (429). Reintentando...' : res.error);
             }
           }
         } catch (err) {

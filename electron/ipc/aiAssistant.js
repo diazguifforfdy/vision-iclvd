@@ -11,6 +11,32 @@ const DEFAULT_BIBLICAL_PROMPT = [
   'Términos: Jesucristo, Espíritu Santo, Reina Valera 1960, Tabernáculo, Avivamiento, Arrebatamiento, Santificación, Fe, Gracia.',
 ].join(' ');
 
+const HALLUCINATION_PATTERNS = [
+  /gracias por ver el v[ií]deo\.?/gi,
+  /suscr[ií]bete al canal\.?/gi,
+  /l[ií]bete al canal\.?/gi,
+  /aprende en la pr[oó]xima\.?/gi,
+  /aprende en la ciudad de m[eé]xico\.?/gi,
+  /subt[ií]tulos (?:realizados|creados|hechos) por[^.]*\.?/gi,
+  /amara\.org/gi,
+  /\[(?:m[uú]sica|music|aplausos|risas)\]/gi,
+  /(?:^|\s)>>+\s*(?:[A-Za-zÁÉÍÓÚÑáéíóúñ]\s*)?$/g,
+  /(?:^|\s)>>+\s*/g,
+];
+
+function cleanWhisperHallucinations(raw) {
+  let text = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  for (const re of HALLUCINATION_PATTERNS) {
+    text = text.replace(re, ' ');
+  }
+  text = text.replace(/\b(?:m[uú]sica|music)\b/gi, ' ');
+  text = text.replace(/\s+/g, ' ').replace(/^[.,;:!?\s-]+/, '').trim();
+  // Si solo quedaron 1-2 letras sueltas (ej. "Y") descartar
+  if (text.length < 3) return '';
+  return text;
+}
+
 function isBlockedPrivateHost(hostname) {
   const host = String(hostname || '').toLowerCase();
   return (
@@ -223,10 +249,10 @@ async function callSingleStt(target, { buffer, mimeType, ext, language, prompt }
     const contentType = resp.headers.get('content-type') || '';
     if (contentType.includes('application/json')) {
       const json = await resp.json();
-      return { ok: true, provider: target.provider, text: String(json.text || json.transcript || '').trim() };
+      return { ok: true, provider: target.provider, text: cleanWhisperHallucinations(json.text || json.transcript || '') };
     }
     const text = await resp.text();
-    return { ok: true, provider: target.provider, text: String(text || '').trim() };
+    return { ok: true, provider: target.provider, text: cleanWhisperHallucinations(text || '') };
   } catch (err) {
     return {
       ok: false,
@@ -364,6 +390,7 @@ function registerAiAssistantHandlers({ ipcMain }) {
 
 module.exports = {
   DEFAULT_BIBLICAL_PROMPT,
+  cleanWhisperHallucinations,
   isAllowedAiEndpoint,
   resolveChatEndpoint,
   buildSttChain,

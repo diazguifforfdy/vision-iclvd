@@ -1,3 +1,13 @@
+## Vision ICLVD v1.0.6 — Transcripción IA más limpia, fallback instantáneo 429 y ayuda ManyCam
+
+- **Asistente IA en Vivo (Alabanzas / Biblia / Mensajes):**
+  - Nuevo **filtro anti-alucinaciones** de Whisper (`cleanWhisperHallucinations`) que elimina frases inventadas durante música o silencio (*"gracias por ver el video"*, *"suscríbete al canal"*, *"música"*, `>> Y`, `[Música]`), mejorando la precisión de las sugerencias en vivo.
+  - **Salto inmediato a Whisper Local ante `HTTP 429`:** si Groq o el proxy alcanzan el límite por minuto durante la alabanza o predicación, el sistema cambia al instante al modo offline sin esperar un segundo fallo ni interrumpir el culto.
+- **Stream Overlay (ManyCam / OBS):**
+  - Nuevos botones rápidos en **Consola de Servicio** para copiar la **URL local (`127.0.0.1`)** y el **CSS transparente** listo para pegar en ManyCam.
+
+---
+
 ## Vision ICLVD v1.0.5 — Mensajería WiFi, Pads Offline, Escala & Grados, Especiales y Vision Pro
 
 - **Mensajes (FTS5):**

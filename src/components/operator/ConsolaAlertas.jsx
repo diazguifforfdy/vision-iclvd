@@ -549,8 +549,32 @@ export default function ConsolaAlertas({
                     {copiedOverlay ? <><Check size={13} /> Copiado</> : <><Copy size={13} /> Copiar URL</>}
                   </button>
                 </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const localUrl = `http://127.0.0.1:${remoteStatus?.port || 3550}/stream-overlay`;
+                      navigator.clipboard?.writeText(localUrl).catch(() => {});
+                      onNotify?.('URL local (127.0.0.1) copiada para ManyCam/OBS en esta misma PC.');
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-white/10 text-zinc-200 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                  >
+                    <Copy size={12} /> URL local (127.0.0.1)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const css = 'body { background-color: rgba(0, 0, 0, 0) !important; margin: 0px auto; overflow: hidden; }';
+                      navigator.clipboard?.writeText(css).catch(() => {});
+                      onNotify?.('CSS transparente para ManyCam copiado. Pégalo en "Código CSS".');
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-200 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                  >
+                    <Copy size={12} /> CSS transparente (ManyCam)
+                  </button>
+                </div>
                 <p className="text-[11px] text-zinc-400 leading-relaxed">
-                  <strong className="text-zinc-200">Cómo usar en OBS Studio / ManyCam / vMix:</strong> agrega una fuente de tipo <strong className="text-sky-300">Navegador (Browser Source)</strong>, pega la URL de arriba en resolución <code className="text-zinc-200">1920×1080</code> y listo: cada estrofa o cita aparecerá como subtítulo profesional sobre la cámara del predicador.
+                  <strong className="text-zinc-200">Cómo usar en OBS Studio / ManyCam / vMix:</strong> agrega una fuente de tipo <strong className="text-sky-300">Navegador (Browser Source)</strong>, pega la URL de arriba en resolución <code className="text-zinc-200">1920×1080</code>. En <strong className="text-sky-300">ManyCam</strong>, reemplaza el campo <em>Código CSS</em> usando el botón de arriba para quitar el fondo blanco.
                 </p>
               </div>
             ) : (

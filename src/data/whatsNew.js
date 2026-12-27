@@ -1,23 +1,18 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.0.5',
-  titulo: 'Vision ICLVD v1.0.5',
-  subtitulo: 'Mensajería WiFi dedicada, Pads Offline, Escala & Grados, Exportar/Importar Alabanzas, Especiales y Vision Pro',
+  version: '1.0.6',
+  titulo: 'Vision ICLVD v1.0.6',
+  subtitulo: 'Transcripción IA más limpia, fallback instantáneo ante límite 429 y ayuda rápida para ManyCam',
   puedesHacer: [
-    'Abrir la nueva sección dedicada de Mensajería Interna WiFi desde la barra izquierda, con contador de no leídos y notificación flotante en la PC (sin salir en el proyector).',
-    'Usar la nueva tabla de Escala Diatónica & Grados (I–VII · Americano y Latino) dentro del editor de alabanzas y exportar/importar alabanzas con acordes (.vision-song.json) 100% offline.',
-    'Activar Texturas / Pads de Adoración cálidos en los 12 tonos (C–B) con crossfade suave automático y 100% offline.',
-    'Organizar Especiales y confirmaciones del equipo de músicos en Plan de Servicio y copiar la convocatoria lista para WhatsApp en 1 clic.',
-    'Configurar tu código de Licencia Vision Pro en Ajustes con el proxy Cloudflare ya integrado y base lista para Traducción en Vivo (/traducir).',
+    'Copiar en 1 clic la URL local (127.0.0.1) y el CSS transparente para configurar /stream-overlay en ManyCam sin fondo blanco.',
+    'Recibir sugerencias de Alabanzas, Biblia y Mensajes más limpias gracias al nuevo filtro anti-alucinaciones de Whisper en música y silencio.',
   ],
   correcciones: [
-    'Corregido el salto automático al párrafo seleccionado desde la búsqueda FTS5 en Mensajes.',
-    'Releases enfocados en Windows y macOS para compilaciones y actualizaciones más rápidas.',
+    'Salto inmediato a Whisper Local ante errores HTTP 429 de Groq o del proxy, sin detener la escucha ni la transcripción durante el culto.',
   ],
   tenEnCuenta: [
     'Tus alabanzas propias, correcciones e imágenes locales siguen resguardadas fuera de la carpeta de instalación (userData) al actualizar.',
-    'La traducción en vivo (/traducir) y el Copiloto IA Cloud requieren un código de Licencia Vision Pro activo en Ajustes.',
   ],
 };
 
