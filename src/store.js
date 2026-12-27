@@ -149,6 +149,7 @@ export const DEFAULT_TELEPROMPTER = {
   titulo: '',
   codigo: '',
   parrafos: [],
+  loop: false,
   speedVhPerSec: clampTeleprompterSpeed(savedTeleprompterPrefs.speedVhPerSec ?? 4.5),
   fontScale: clampTeleprompterFontScale(savedTeleprompterPrefs.fontScale ?? 1),
   anchorOffsetVh: 0,
@@ -578,7 +579,7 @@ export const useStore = create((set) => ({
   // Modo alternativo de Lectura Continua (desplazamiento vertical suave para mensajes/folletos)
   teleprompter: { ...DEFAULT_TELEPROMPTER },
 
-  startTeleprompter: ({ mensajeId = null, titulo = '', codigo = '', parrafos = [], startNumero = null, speedVhPerSec, fontScale, autoPlay = true }) => set((state) => {
+  startTeleprompter: ({ mensajeId = null, titulo = '', codigo = '', parrafos = [], startNumero = null, speedVhPerSec, fontScale, autoPlay = true, loop = false }) => set((state) => {
     const cleanParrafos = Array.isArray(parrafos)
       ? parrafos
           .filter((p) => p && String(p.texto || '').trim())
@@ -601,6 +602,7 @@ export const useStore = create((set) => ({
       titulo: String(titulo || ''),
       codigo: String(codigo || ''),
       parrafos: cleanParrafos,
+      loop: Boolean(loop),
       speedVhPerSec: speed,
       fontScale: scale,
       anchorOffsetVh: 0,

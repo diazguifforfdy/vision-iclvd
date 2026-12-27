@@ -79,7 +79,8 @@ function buildAccentInsensitiveRegex(terms) {
     .filter(Boolean);
   if (!patterns.length) return null;
   try {
-    return new RegExp(`(${patterns.join('|')})`, 'gi');
+    // Coincidencia de palabra completa: evita resaltar "en" dentro de "Señor" o "bendiga"
+    return new RegExp(`(?<![\\p{L}\\p{N}])(${patterns.join('|')})(?![\\p{L}\\p{N}])`, 'giu');
   } catch {
     return null;
   }
@@ -173,6 +174,7 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
   const [busquedaMatch, setBusquedaMatch] = useState(() => mensajesSessionCache.busquedaMatch);
   const [parrafoObjetivo, setParrafoObjetivo] = useState(null);
   const [parrafoIrA, setParrafoIrA] = useState('');
+  const [loopSelected, setLoopSelected] = useState(() => new Set());
   const [cargando, setCargando] = useState(true);
   const [importandoDb, setImportandoDb] = useState(false);
 
@@ -239,7 +241,11 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
   // Búsqueda con debounce
   useEffect(() => {
     if (!api) return;
-    if (!termino.trim()) { setResultados([]); return; }
+    if (!termino.trim()) {
+      setResultados([]);
+      setBusquedaMatch((prev) => (prev && prev.terms?.length ? null : prev));
+      return;
+    }
     const t = setTimeout(() => {
       api.buscar(termino.trim())
         .then((r) => {
@@ -431,8 +437,28 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
     teleprompter?.active && abierto?.mensaje?.id != null && teleprompter.mensajeId === abierto.mensaje.id
   );
 
-  const iniciarLecturaContinua = useCallback((startNumero = null) => {
+  useEffect(() => {
+    setLoopSelected(new Set());
+  }, [abierto?.mensaje?.id]);
+
+  const toggleLoopParagraph = (num) => {
+    const n = Number(num);
+    if (!Number.isFinite(n)) return;
+    setLoopSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(n)) next.delete(n);
+      else next.add(n);
+      return next;
+    });
+  };
+
+  const iniciarLecturaContinua = useCallback((startNumero = null, onlySelected = false) => {
     if (!abierto || !Array.isArray(abierto.parrafos) || abierto.parrafos.length === 0) return;
+    const useLoop = onlySelected && loopSelected.size > 0;
+    const parrafosToRead = useLoop
+      ? abierto.parrafos.filter((p) => loopSelected.has(Number(p.numero)))
+      : abierto.parrafos;
+    if (!parrafosToRead.length) return;
     const activeNum =
       startNumero != null
         ? Number(startNumero)
@@ -443,11 +469,12 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
       mensajeId: abierto.mensaje?.id ?? null,
       titulo: abierto.mensaje?.titulo || '(sin título)',
       codigo: abierto.mensaje?.codigo || '',
-      parrafos: abierto.parrafos,
+      parrafos: parrafosToRead,
       startNumero: Number.isFinite(activeNum) ? activeNum : null,
       autoPlay: true,
+      loop: useLoop,
     });
-  }, [abierto, parrafoActivoNumero, startTeleprompter]);
+  }, [abierto, loopSelected, parrafoActivoNumero, startTeleprompter]);
 
   // Salta directamente al párrafo solicitado (input "Ir a párr")
   const irAParrafo = (numero) => {
@@ -817,8 +844,8 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
                     )}
                     <button
                       type="button"
-                      onClick={() => (isScrollModeForOpen ? stopTeleprompter() : iniciarLecturaContinua())}
-                      title="Modo alternativo de desplazamiento vertical continuo y suave para lecturas prolongadas"
+                      onClick={() => (isScrollModeForOpen ? stopTeleprompter() : iniciarLecturaContinua(null, false))}
+                      title="Modo alternativo de desplazamiento vertical continuo y suave para todo el folleto"
                       className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition border ${
                         isScrollModeForOpen
                           ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-200 hover:bg-emerald-600/30'
@@ -828,6 +855,27 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
                       <ScrollText size={14} />
                       <span>{isScrollModeForOpen ? 'Lectura Activa' : 'Lectura Continua'}</span>
                     </button>
+                    {loopSelected.size > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => iniciarLecturaContinua(null, true)}
+                          title="Reproducir en bucle únicamente los párrafos seleccionados"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition border bg-amber-500/20 border-amber-400/50 text-amber-200 hover:bg-amber-500/30"
+                        >
+                          <RotateCcw size={13} />
+                          <span>Bucle ({loopSelected.size})</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLoopSelected(new Set())}
+                          className="px-2 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] font-semibold transition"
+                          title="Limpiar selección de bucle"
+                        >
+                          Limpiar
+                        </button>
+                      </>
+                    )}
                     <div className="flex items-center gap-1.5">
                       <span>Ir a párr:</span>
                       <input
@@ -965,6 +1013,14 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
                   >
                     <Square size={11} /> Modo Normal
                   </button>
+                  <div className="w-full flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06] text-[10px] text-emerald-200/80">
+                    <span className="truncate font-semibold">
+                      📖 {abierto.mensaje?.codigo ? `${abierto.mensaje.codigo} · ` : ''}{abierto.mensaje?.titulo || 'Mensaje'}
+                    </span>
+                    <span className="text-zinc-400 shrink-0">
+                      {loopSelected.size > 0 ? `Bucle: ${loopSelected.size} párr. seleccionados` : 'Todo el folleto'}
+                    </span>
+                  </div>
                 </div>
               )}
               {diapositivas.map((s) => {
@@ -988,6 +1044,14 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
                         : 'border-transparent'
                     }`}
                   >
+                    <input
+                      type="checkbox"
+                      checked={loopSelected.has(Number(s.numero))}
+                      onChange={() => toggleLoopParagraph(s.numero)}
+                      aria-label={`Incluir párrafo ${s.etiqueta} en bucle`}
+                      title="Marcar para incluir en Lectura Continua (Bucle)"
+                      className="mt-1.5 accent-amber-500 cursor-pointer shrink-0"
+                    />
                     <span className="text-xs text-zinc-500 font-bold pt-1 w-8 text-right shrink-0">{s.etiqueta}</span>
                     <p className="flex-1 text-sm leading-relaxed text-zinc-200">
                       {esCoincidenciaBusqueda ? (

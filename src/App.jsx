@@ -81,6 +81,8 @@ import {
   formatRecDuration,
 } from './modules/asistente/ServiceRecorderContext';
 import ConsolaAlertas from './components/operator/ConsolaAlertas';
+import AtrilView from './components/operator/AtrilView';
+import SermonThemeModal from './components/operator/SermonThemeModal';
 import ChatIntercomView, { CHAT_CHANNEL_LABELS } from './components/operator/ChatIntercomView';
 import PanelServicio from './components/operator/PanelServicio';
 import SettingsDrawer from './components/operator/SettingsDrawer';
@@ -289,6 +291,7 @@ function Operador() {
   const [showOnlineMediaModal, setShowOnlineMediaModal] = useState(false);
   const [showResumenModal, setShowResumenModal] = useState(false);
   const [showEstudioModal, setShowEstudioModal] = useState(false);
+  const [showSermonThemeModal, setShowSermonThemeModal] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(() => {
     try {
       return window.localStorage.getItem(ONBOARDING_STORAGE_KEY) !== 'done';
@@ -1878,11 +1881,14 @@ function Operador() {
       estrofas
     };
     
+    let savedSongObj = nuevaCancion;
     if (editingSongIndex !== null) {
       if (editingSongBook === 'Local') {
-        const updatedSongs = (songs || []).map((s, i) =>
-          i === editingSongIndex ? { ...s, ...nuevaCancion, originalSig: s.originalSig || songSignature(s) } : s
-        );
+        const updatedSongs = (songs || []).map((s, i) => {
+          if (i !== editingSongIndex) return s;
+          savedSongObj = { ...s, ...nuevaCancion, originalSig: s.originalSig || songSignature(s) };
+          return savedSongObj;
+        });
         setSongs(updatedSongs);
         persistSongs(updatedSongs, songbooks, deletedSongs, hiddenSongbooks);
       } else {
@@ -1890,9 +1896,11 @@ function Operador() {
           if (book.name !== editingSongBook) return book;
           return {
             ...book,
-            songs: (book.songs || []).map((s, i) =>
-              i === editingSongIndex ? { ...s, ...nuevaCancion, originalSig: s.originalSig || songSignature(s) } : s
-            )
+            songs: (book.songs || []).map((s, i) => {
+              if (i !== editingSongIndex) return s;
+              savedSongObj = { ...s, ...nuevaCancion, originalSig: s.originalSig || songSignature(s) };
+              return savedSongObj;
+            })
           };
         });
         setSongbooks(updatedSongbooks);
@@ -1910,6 +1918,9 @@ function Operador() {
       setSongbooks(updatedSongbooks);
       persistSongs(songs, updatedSongbooks, deletedSongs, hiddenSongbooks);
     }
+
+    // Sincronización inmediata en pantalla: actualiza la alabanza seleccionada al instante sin cambiar y volver
+    setCancionSeleccionada(savedSongObj);
     
     setSongTitle('');
     setSongAuthor('');
@@ -2325,6 +2336,11 @@ function Operador() {
         <button onClick={() => setActiveTab('plan')} title="Plan de Servicio, Cronograma y Atril con Acordes"
           className={`p-3.5 rounded-2xl transition-all ${activeTab === 'plan' ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/45 shadow-[0_0_20px_rgba(245,158,11,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
           <Calendar size={21} />
+        </button>
+
+        <button onClick={() => setActiveTab('atril')} title="Atril / Músicos (Acordes, Escala, Pads y Metrónomo)"
+          className={`p-3.5 rounded-2xl transition-all ${activeTab === 'atril' ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/45 shadow-[0_0_20px_rgba(245,158,11,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
+          <ListMusic size={21} />
         </button>
 
         <button onClick={() => setActiveTab('alertas')} title="Alertas y Notas"
@@ -2960,6 +2976,11 @@ function Operador() {
                   <h2 className="text-xl font-bold text-zinc-100">Mensajería Interna WiFi</h2>
                   <p className="text-xs text-zinc-400 mt-1">Chat en vivo con Músicos, Atril y Portal del Pastor (nunca sale al proyector)</p>
                 </div>
+              ) : activeTab === 'atril' ? (
+                <div>
+                  <h2 className="text-xl font-bold text-zinc-100">Atril / Músicos</h2>
+                  <p className="text-xs text-zinc-400 mt-1">Acordes, transposición, escala diatónica, Pads de adoración y metrónomo (sincronizado con Alabanzas)</p>
+                </div>
               ) : activeTab === 'alertas' ? (
                 <div>
                   <h2 className="text-xl font-bold text-zinc-100">Consola de Servicio, Peticiones & Transmisión</h2>
@@ -3338,6 +3359,19 @@ function Operador() {
                     onOpenRemoteSettings={abrirAjustesRemoto}
                   />
                 </div>
+              ) : activeTab === 'atril' ? (
+                <div className="h-full min-h-[420px]">
+                  <AtrilView
+                    allSongs={allSongs}
+                    selectedSong={cancionSeleccionada}
+                    onSelectSong={(song) => setCancionSeleccionada(song)}
+                    onEditSong={(song) => handleEditClick(song)}
+                    onProjectSong={(song) => {
+                      setCancionSeleccionada(song);
+                      setActiveTab('canciones');
+                    }}
+                  />
+                </div>
               ) : activeTab === 'alertas' ? (
                 <ConsolaAlertas
                   remoteActive={remoteStatus.running}
@@ -3617,6 +3651,16 @@ function Operador() {
                       </p>
                     </div>
                     <div className="flex-shrink-0 flex gap-2">
+                      {activeTab === 'biblias' && (
+                        <button
+                          type="button"
+                          onClick={() => setShowSermonThemeModal(true)}
+                          title="Proyectar título, tema o puntos del sermón"
+                          className="inline-flex items-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3.5 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 hover:text-white transition whitespace-nowrap"
+                        >
+                          <Type size={14} /> TEMA / PUNTOS
+                        </button>
+                      )}
                       {((activeTab === 'canciones' && cancionSeleccionada) || activeTab === 'biblias') && (
                         <button
                           onClick={agregarSeleccionActualALista}
@@ -4001,6 +4045,10 @@ function Operador() {
       )}
 
       {/* Modal: Modo Estudio Bíblico & Conexiones con Folletos */}
+      {showSermonThemeModal && (
+        <SermonThemeModal onClose={() => setShowSermonThemeModal(false)} />
+      )}
+
       {showEstudioModal && (
         <EstudioBiblicoModal
           initialBook={selectedBook}

@@ -130,9 +130,11 @@ function TeleprompterLayer({
         : 'none';
       const relVh = computeTeleprompterOffsetVh(teleprompter, nowMs);
       const totalVh = Math.max(0, jumpBaseVhRef.current + relVh + localWheelVhRef.current);
-      const offsetPx = Math.min(maxScrollPx, (totalVh / 100) * vpH);
+      const rawPx = (totalVh / 100) * vpH;
+      const isLoop = Boolean(teleprompter.loop) && maxScrollPx > 40;
+      const offsetPx = isLoop ? (rawPx % maxScrollPx) : Math.min(maxScrollPx, rawPx);
       track.style.transform = `translate3d(0, ${-offsetPx.toFixed(2)}px, 0)`;
-      return offsetPx < maxScrollPx;
+      return isLoop ? true : offsetPx < maxScrollPx;
     };
 
     // Aplica posición inmediata (también cubre el estado pausado con 0% CPU)
@@ -418,8 +420,8 @@ export default function ProyectorView() {
       const maxH = canvas.clientHeight;
       if (maxW < 40 || maxH < 40) return;
 
-      const bottomReserve = mostrarBarraInferior ? Math.max(44, Math.round(maxH * 0.08)) : 0;
-      const safeH = Math.max(60, maxH - bottomReserve - 10);
+      const bottomReserve = mostrarBarraInferior ? Math.max(30, Math.round(maxH * 0.055)) : 0;
+      const safeH = Math.max(60, maxH - bottomReserve - 6);
 
       const allWords = `${textoLimpio} ${hasBilingual ? textoSecundarioLimpio : ''}`
         .split(/\s+/)
@@ -429,17 +431,17 @@ export default function ProyectorView() {
         if (p.length > palabraMasLarga.length) palabraMasLarga = p;
       }
 
-      const padX = ((paddingLateral ?? 8) / 100) * maxW;
-      const contentW = Math.max(120, maxW - 2 * padX - 8);
+      const padX = ((paddingLateral ?? 4) / 100) * maxW;
+      const contentW = Math.max(120, maxW - 2 * padX - 4);
 
-      // Techo adaptativo según la altura real de la ventana y preferencia del operador
-      const prefMax = Number(tamanoMaximoAuto) || 112;
+      // Techo adaptativo mejorado para aprovechar mejor la pantalla sin desbordar
+      const prefMax = Number(tamanoMaximoAuto) || 132;
       const isRefHeader =
         /^(BIBLIA|ES\s*·\s*EN|MENSAJE|SERM[OÓ]N|PUNTO|🙏|AVISO|PETICI[OÓ]N)/i.test(String(etiquetaSeccion || '').trim()) ||
         /\b\d+:\d+\b/.test(String(titulo || ''));
       const viewportCap = Math.max(
-        36,
-        Math.round(maxH * (hasBilingual ? 0.13 : isRefHeader ? 0.17 : 0.21))
+        40,
+        Math.round(maxH * (hasBilingual ? 0.16 : isRefHeader ? 0.22 : 0.26))
       );
       const hiLimit = Math.min(prefMax, viewportCap);
 
@@ -516,6 +518,8 @@ export default function ProyectorView() {
     mostrarBarraInferior,
     aspectRatio,
     isTeleprompterActive,
+    etiquetaSeccion,
+    bilingualModeType,
   ]);
 
   const fontSizePx = autoSize ? fontSize : (tamanoLetra || 64);

@@ -1,3 +1,23 @@
+## Vision ICLVD v1.0.8 — Deepgram Streaming (Tiempo Real), Atril / Músicos, Bucle en Mensajes y Pulido General
+
+- **IA en Vivo — Deepgram Streaming (estilo Zoom):**
+  - Nuevo motor **`Deepgram Streaming (Tiempo Real · tipo Zoom)`** por WebSocket PCM16 `16 kHz` con puntuación automática, texto provisional en vivo, `KeepAlive` cada `8 s` y respaldo automático a **Whisper Local**.
+  - Corregido el bucle de peticiones `HTTP 429` cuando se activaba el fallback de Whisper Cloud a Local, y añadido el argumento de chunks correcto en `resampleTo16k([input], ...)`.
+- **Nueva sección `Atril / Músicos` (sin duplicar canciones):**
+  - Conectada directamente a la biblioteca de **Alabanzas** (cualquier cambio de acordes/tono se sincroniza al instante con la proyección).
+  - Incluye **Transposición (`−1 / 0 / +1`)**, notación **`C D E` / `Do Re`**, **Escala Diatónica (`I–VII`)**, **Pads de Adoración** (movidos desde Avisos) y **Metrónomo + Tap Tempo 100% offline**.
+- **Alabanzas & Proyector:**
+  - Al pulsar **`Guardar cambios`**, la alabanza seleccionada se actualiza al instante sin tener que cambiar a otra y volver.
+  - `Editar Alabanza` ya **no se cierra** al hacer clic fuera (solo con **`✕`** o **`Cancelar`**).
+  - Nuevos botones de exportación: **PDF** (imprimir), **WhatsApp** (letra limpia preservando `[Coro]`/`[Bis]`) y **JSON**.
+  - Ajuste automático de tamaño de letra optimizado para aprovechar mejor la pantalla sin desbordar.
+- **Mensajes, Biblia y Avisos:**
+  - Resaltado amarillo limitado a **palabra completa** (adiós `"en"` dentro de *"Señor"*) y limpieza automática al vaciar el buscador.
+  - **Lectura Continua en Bucle real** para párrafos seleccionados (checkboxes por párrafo + título discreto del folleto activo).
+  - **`Avisos & Pre-Culto`** más limpio (sin cronómetro duplicado ni tarjeta redundante de chat) y **`TEMA / PUNTOS`** movido como modal dedicado dentro de **Biblia**.
+
+---
+
 ## Vision ICLVD v1.0.7 — Transcripción Cloud Fluida (8–12 s) y Auditoría de Seguridad/Estabilidad
 
 - **IA en Vivo (Whisper Cloud / Groq):**

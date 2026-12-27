@@ -7,6 +7,11 @@ import {
 import { detectPrayerSpeech } from './sermonDetector';
 import { detectActiveStanzaIndex } from './autoFollowEngine';
 import {
+  buildDeepgramStreamUrl,
+  float32ToInt16PCM,
+  parseDeepgramMessage,
+} from './deepgramStream';
+import {
   syncCopilotIndex,
   invalidateCopilotMessagesIndex,
   normalizeCopilotTranscript,
@@ -287,7 +292,10 @@ export default function LiveAudioAssistant({
 
   // Fuente de audio y motor de transcripción
   const [sourceMode, setSourceMode] = useState(savedCfg.sourceMode || 'mic'); // 'system' | 'mic'
-  const [sttMode, setSttMode] = useState(savedCfg.sttMode === 'whisper' ? 'whisper' : 'local-ia');
+  const [sttMode, setSttMode] = useState(
+    ['local-ia', 'whisper', 'deepgram'].includes(savedCfg.sttMode) ? savedCfg.sttMode : 'local-ia'
+  );
+  const [deepgramApiKey, setDeepgramApiKey] = useState(savedCfg.deepgramApiKey || '');
   const [localModelTier, setLocalModelTier] = useState(
     LOCAL_IA_MODELS[savedCfg.localModelTier] ? savedCfg.localModelTier : 'auto'
   );
@@ -354,6 +362,8 @@ export default function LiveAudioAssistant({
   const speechRef = useRef(null);
   const recorderCheckRef = useRef(null);
   const activeRecorderRef = useRef(null);
+  const deepgramWsRef = useRef(null);
+  const deepgramKeepAliveRef = useRef(null);
   const localWorkerRef = useRef(null);
   const localPendingRef = useRef(new Map());
   const localBusyRef = useRef(false);
@@ -386,6 +396,7 @@ export default function LiveAudioAssistant({
       whisperModel,
       geminiApiKey,
       openaiApiKey,
+      deepgramApiKey,
       language,
       selectedDeviceId,
     });
@@ -404,6 +415,7 @@ export default function LiveAudioAssistant({
     whisperModel,
     geminiApiKey,
     openaiApiKey,
+    deepgramApiKey,
     language,
     selectedDeviceId,
   ]);
@@ -748,6 +760,20 @@ export default function LiveAudioAssistant({
       try { activeRecorderRef.current.stop(); } catch { /* ignore */ }
       activeRecorderRef.current = null;
     }
+    if (deepgramKeepAliveRef.current) {
+      clearInterval(deepgramKeepAliveRef.current);
+      deepgramKeepAliveRef.current = null;
+    }
+    if (deepgramWsRef.current) {
+      try {
+        deepgramWsRef.current.onopen = null;
+        deepgramWsRef.current.onmessage = null;
+        deepgramWsRef.current.onclose = null;
+        deepgramWsRef.current.onerror = null;
+        deepgramWsRef.current.close();
+      } catch { /* ignore */ }
+      deepgramWsRef.current = null;
+    }
     if (processorRef.current) {
       try { processorRef.current.disconnect(); } catch { /* ignore */ }
       processorRef.current.onaudioprocess = null;
@@ -1010,7 +1036,7 @@ export default function LiveAudioAssistant({
       : 'audio/webm';
 
     const launchSegment = () => {
-      if (!listeningRef.current || !audioStream.active) return;
+      if (!listeningRef.current || !audioStream.active || cloudFallbackActiveRef.current) return;
       const chunks = [];
       let mr;
       try {
@@ -1034,8 +1060,8 @@ export default function LiveAudioAssistant({
         const hadVoice = peakEnergyRef.current >= prof.vadEnergyPeak;
         peakEnergyRef.current = 0;
 
-        if (listeningRef.current && audioStream.active) launchSegment();
-        if (!hadVoice || chunks.length === 0) return;
+        if (listeningRef.current && audioStream.active && !cloudFallbackActiveRef.current) launchSegment();
+        if (!hadVoice || chunks.length === 0 || cloudFallbackActiveRef.current) return;
 
         try {
           const blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' });
@@ -1051,6 +1077,7 @@ export default function LiveAudioAssistant({
               model: whisperModel,
               language,
             });
+            if (cloudFallbackActiveRef.current || !listeningRef.current) return;
             if (res && res.ok && res.text) {
               cloudFailStreakRef.current = 0;
               const chunk = normalizeCopilotTranscript(res.text);
@@ -1117,6 +1144,112 @@ export default function LiveAudioAssistant({
 
     launchSegment();
   }, [audioProfile, whisperEndpoint, whisperApiKey, whisperModel, language, onTranscriptChunk, onNotify, startDirectPcmLoop]);
+
+  // Motor Deepgram Streaming en tiempo real (WebSocket PCM16 16kHz, estilo Zoom)
+  const startDeepgramStream = useCallback((ctx, inputNode, activeProfId) => {
+    const prof = AUDIO_PROFILES[activeProfId] || AUDIO_PROFILES.voz;
+    const key = String(deepgramApiKey || '').trim();
+    if (!key) {
+      setStatusText('Falta API Key de Deepgram · usando Whisper Local');
+      onNotify?.('Configura tu API Key de Deepgram en Ajustes IA; usando Whisper Local mientras tanto.');
+      startDirectPcmLoop(ctx, inputNode, activeProfId);
+      return;
+    }
+
+    let ws;
+    try {
+      ws = new WebSocket(buildDeepgramStreamUrl({ model: 'nova-2', language: 'es' }), ['token', key]);
+    } catch {
+      setStatusText('No se pudo abrir Deepgram · usando Whisper Local');
+      startDirectPcmLoop(ctx, inputNode, activeProfId);
+      return;
+    }
+    deepgramWsRef.current = ws;
+
+    const triggerFallback = (msg) => {
+      if (cloudFallbackActiveRef.current || !listeningRef.current) return;
+      cloudFallbackActiveRef.current = true;
+      if (deepgramKeepAliveRef.current) {
+        clearInterval(deepgramKeepAliveRef.current);
+        deepgramKeepAliveRef.current = null;
+      }
+      if (deepgramWsRef.current) {
+        try {
+          deepgramWsRef.current.onclose = null;
+          deepgramWsRef.current.onerror = null;
+          deepgramWsRef.current.close();
+        } catch { /* ignore */ }
+        deepgramWsRef.current = null;
+      }
+      if (processorRef.current) {
+        try { processorRef.current.disconnect(); } catch { /* ignore */ }
+        processorRef.current.onaudioprocess = null;
+        processorRef.current = null;
+      }
+      setInterimText('');
+      setStatusText(msg);
+      onNotify?.(msg);
+      startDirectPcmLoop(ctx, inputNode, activeProfId);
+    };
+
+    const processor = ctx.createScriptProcessor(4096, 1, 1);
+    const silentGain = ctx.createGain();
+    silentGain.gain.value = 0;
+
+    processor.onaudioprocess = (ev) => {
+      if (!listeningRef.current || ws.readyState !== WebSocket.OPEN) return;
+      const input = ev.inputBuffer.getChannelData(0);
+      const resampled = resampleTo16k([input], ctx.sampleRate);
+      const pcm16 = float32ToInt16PCM(resampled);
+      try {
+        ws.send(pcm16.buffer);
+      } catch { /* ignore */ }
+    };
+
+    ws.onopen = () => {
+      setStatusText(`Escuchando (${prof.shortLabel} · Deepgram Tiempo Real)`);
+      inputNode.connect(processor);
+      processor.connect(silentGain);
+      silentGain.connect(ctx.destination);
+      processorRef.current = processor;
+
+      deepgramKeepAliveRef.current = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          try { ws.send(JSON.stringify({ type: 'KeepAlive' })); } catch { /* ignore */ }
+        }
+      }, 8000);
+    };
+
+    ws.onmessage = (ev) => {
+      if (!listeningRef.current || cloudFallbackActiveRef.current) return;
+      const { text, isFinal } = parseDeepgramMessage(ev.data);
+      if (!text) {
+        if (!isFinal) setInterimText('');
+        return;
+      }
+      if (isFinal) {
+        setInterimText('');
+        const chunk = normalizeCopilotTranscript(text);
+        if (chunk) {
+          setTranscript((prev) => `${prev} ${chunk}`.trim().slice(-20000));
+          setCapturedCount((c) => c + 1);
+          onTranscriptChunk?.(chunk);
+        }
+      } else {
+        setInterimText(text);
+      }
+    };
+
+    ws.onerror = () => {
+      triggerFallback('Deepgram sin conexión · usando Whisper Local automáticamente');
+    };
+
+    ws.onclose = () => {
+      if (listeningRef.current && !cloudFallbackActiveRef.current) {
+        triggerFallback('Conexión Deepgram cerrada · usando Whisper Local automáticamente');
+      }
+    };
+  }, [deepgramApiKey, onNotify, onTranscriptChunk, startDirectPcmLoop]);
 
   // Motor Web Speech opcional
   const startWebSpeech = useCallback(() => {
@@ -1278,6 +1411,9 @@ export default function LiveAudioAssistant({
 
       if (sttMode === 'local-ia') {
         startDirectPcmLoop(ctx, captureNode, activeProfId);
+      } else if (sttMode === 'deepgram') {
+        setStatusText(`Conectando (${prof.shortLabel} · Deepgram Tiempo Real)...`);
+        startDeepgramStream(ctx, captureNode, activeProfId);
       } else if (sttMode === 'whisper') {
         setStatusText(`Escuchando (${prof.shortLabel} · Cloud)`);
         startCloudWhisperLoop(rawStream);
@@ -1298,6 +1434,7 @@ export default function LiveAudioAssistant({
     audioProfile,
     refreshDevices,
     startDirectPcmLoop,
+    startDeepgramStream,
     startCloudWhisperLoop,
     startWebSpeech,
     stopListening,
@@ -1621,6 +1758,7 @@ export default function LiveAudioAssistant({
                 className="bg-zinc-900 border border-emerald-500/30 rounded-lg px-2 py-1 text-emerald-200 font-semibold"
               >
                 <option value="local-ia">Whisper IA Integrado (Offline · PCM Directo)</option>
+                <option value="deepgram">Deepgram Streaming (Tiempo Real · tipo Zoom)</option>
                 <option value="whisper">Whisper Cloud (Groq / OpenAI con API Key)</option>
                 <option value="webspeech">Web Speech (Navegador)</option>
               </select>
@@ -1705,6 +1843,22 @@ export default function LiveAudioAssistant({
               >
                 Usar Whisper IA Integrado
               </button>
+            </div>
+          )}
+
+          {sttMode === 'deepgram' && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="text-[11px] font-semibold text-sky-300">
+                Deepgram Nova-2 (WebSocket en vivo · palabra por palabra, sin cortes de 8–12 s):
+              </span>
+              <input
+                type="password"
+                value={deepgramApiKey}
+                onChange={(e) => setDeepgramApiKey(e.target.value)}
+                placeholder="API Key de Deepgram (console.deepgram.com)"
+                aria-label="Clave API de Deepgram Streaming"
+                className="flex-1 min-w-[240px] bg-zinc-900 border border-sky-500/35 rounded-lg px-2.5 py-1 text-zinc-200"
+              />
             </div>
           )}
 

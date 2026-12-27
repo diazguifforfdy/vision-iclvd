@@ -2,7 +2,7 @@ import React, { useState, useRef, useMemo, useEffect } from 'react';
 import {
   X, Wand2, Music, Eye, MousePointerClick, FileText, Eraser, Plus, Sparkles,
   Link2, MessageCircle, Loader2, ExternalLink, AudioWaveform, Square, AlertCircle,
-  Download, Upload,
+  Download, Upload, Copy,
 } from 'lucide-react';
 import {
   getDiatonicChordsForKey,
@@ -193,9 +193,63 @@ export default function SongEditorModal({
       letra: songLyrics,
     });
     if (ok) {
-      onNotify?.('Alabanza exportada (.vision-song.json) lista para compartir por WhatsApp o USB.');
+      onNotify?.('Alabanza exportada (.vision-song.json) lista para respaldar o compartir.');
     } else {
       onNotify?.('Agrega al menos un título o letra antes de exportar.');
+    }
+  };
+
+  const handleCopySongWhatsApp = async () => {
+    const titulo = String(songTitle || '').trim();
+    const letra = String(songLyrics || '').trim();
+    if (!titulo && !letra) {
+      onNotify?.('Agrega al menos un título o letra antes de copiar.');
+      return;
+    }
+    const cleanBody = stripChords(letra).trim();
+    const lines = [];
+    if (titulo) lines.push(`*${titulo}*${songNote ? ` (${songNote})` : ''}`);
+    if (songAuthor?.trim()) lines.push(`_${songAuthor.trim()}_`);
+    lines.push('');
+    lines.push(cleanBody);
+    try {
+      await navigator.clipboard.writeText(lines.join('\n').trim());
+      onNotify?.('Letra limpia copiada para WhatsApp.');
+    } catch {
+      onNotify?.('No se pudo copiar al portapapeles.');
+    }
+  };
+
+  const handleExportSongPdf = async () => {
+    const titulo = String(songTitle || 'Alabanza').trim();
+    const letra = String(songLyrics || '').trim();
+    if (!letra) {
+      onNotify?.('Agrega una letra antes de exportar PDF.');
+      return;
+    }
+    const esc = (v) => String(v || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"/><title>${esc(titulo)}</title>
+<style>body{font-family:Segoe UI,Arial,sans-serif;padding:28px 34px;color:#0f172a;line-height:1.6}h1{margin:0 0 4px;font-size:22px}.meta{color:#475569;font-size:12px;margin-bottom:18px;border-bottom:2px solid #059669;padding-bottom:10px}pre{font-family:inherit;white-space:pre-wrap;font-size:13.5px;margin:0}</style></head>
+<body><h1>${esc(titulo)}</h1><div class="meta">${songAuthor ? `Autor: ${esc(songAuthor)} · ` : ''}${songNote ? `Tono: <strong>${esc(songNote)}</strong> · ` : ''}Vision ICLVD</div><pre>${esc(letra)}</pre></body></html>`;
+    try {
+      if (window.electronAPI?.exportServicePdf) {
+        const safeName = titulo.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'alabanza';
+        const res = await window.electronAPI.exportServicePdf({
+          html,
+          defaultFilename: `${safeName}.pdf`,
+        });
+        if (res && !res.canceled && res.ok !== false) {
+          onNotify?.('PDF de la alabanza guardado correctamente.');
+        } else if (res && !res.canceled) {
+          onNotify?.(res?.error || 'No se pudo exportar el PDF.');
+        }
+      } else {
+        const w = window.open('', '_blank');
+        if (w) { w.document.write(html); w.document.close(); w.print(); }
+        else { onNotify?.('El navegador bloqueó la ventana de impresión.'); }
+      }
+    } catch {
+      onNotify?.('No se pudo exportar el PDF.');
     }
   };
 
@@ -529,11 +583,12 @@ export default function SongEditorModal({
   return (
     <div
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={isEditing ? 'Editar Alabanza y Acordes' : 'Nueva Alabanza'}
         className="bg-[#0d121c] border border-white/[0.1] rounded-2xl shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150"
-        onClick={(e) => e.stopPropagation()}
       >
         {/* Cabecera */}
         <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between gap-3 bg-white/[0.02]">
@@ -1078,9 +1133,27 @@ export default function SongEditorModal({
               onClick={handleExportSong}
               disabled={!songTitle.trim() && !songLyrics.trim()}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-emerald-500/20 border border-zinc-700 hover:border-emerald-500/40 text-emerald-300 text-[11px] font-semibold transition disabled:opacity-40"
-              title="Exportar esta alabanza con sus acordes para compartir offline por WhatsApp o USB"
+              title="Exportar respaldo con acordes (.vision-song.json)"
             >
-              <Download size={12} /> Exportar
+              <Download size={12} /> JSON
+            </button>
+            <button
+              type="button"
+              onClick={handleExportSongPdf}
+              disabled={!songLyrics.trim()}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-sky-500/20 border border-zinc-700 hover:border-sky-500/40 text-sky-300 text-[11px] font-semibold transition disabled:opacity-40"
+              title="Exportar alabanza en PDF para imprimir"
+            >
+              <FileText size={12} /> PDF
+            </button>
+            <button
+              type="button"
+              onClick={handleCopySongWhatsApp}
+              disabled={!songTitle.trim() && !songLyrics.trim()}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-green-500/20 border border-zinc-700 hover:border-green-500/40 text-green-300 text-[11px] font-semibold transition disabled:opacity-40"
+              title="Copiar letra limpia para enviar por WhatsApp"
+            >
+              <Copy size={12} /> WhatsApp
             </button>
           </div>
           <div className="flex items-center gap-2">

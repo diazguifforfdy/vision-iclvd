@@ -11,20 +11,20 @@ window.VISION_CONFIG = {
 
   // Versión de respaldo si GitHub API alcanza límite de consultas en la red del visitante
   fallbackRelease: {
-    tag: 'v1.0.7',
-    name: 'Vision ICLVD v1.0.7 — Mensajería WiFi, Pads Offline, Escala & Grados, Especiales y Vision Pro',
-    date: '2026-12-26',
+    tag: 'v1.0.8',
+    name: 'Vision ICLVD v1.0.8 — Deepgram Streaming, Atril / Músicos y Bucle en Mensajes',
+    date: '2026-12-27',
     sizeMB: '150.0 MB',
     downloadUrl:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.7/Vision-ICLVD-Setup-1.0.7.exe',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.8/Vision-ICLVD-Setup-1.0.8.exe',
     winExe:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.7/Vision-ICLVD-Setup-1.0.7.exe',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.8/Vision-ICLVD-Setup-1.0.8.exe',
     macArmDmg:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.7/Vision-ICLVD-1.0.7-arm64.dmg',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.8/Vision-ICLVD-1.0.8-arm64.dmg',
     macIntelDmg:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.7/Vision-ICLVD-1.0.7.dmg',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.8/Vision-ICLVD-1.0.8.dmg',
     releaseUrl:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/tag/v1.0.7',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/tag/v1.0.8',
   },
 
   // === ENLACES DE TU COMUNIDAD Y SOPORTE ===

@@ -1,22 +1,22 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.0.7',
-  titulo: 'Vision ICLVD v1.0.7',
-  subtitulo: 'Transcripción Cloud fluida (8–12 s) y endurecimiento de seguridad, audio y UI en módulos v1.0.5',
+  version: '1.0.8',
+  titulo: 'Vision ICLVD v1.0.8',
+  subtitulo: 'Deepgram Streaming (Tiempo Real), nueva sección Atril / Músicos, Bucle en Mensajes y pulido general',
   puedesHacer: [
-    'Transcribir oraciones completas de forma más fluida con Whisper Cloud (ventanas de 8–12 s) evitando errores HTTP 429 en Groq.',
-    'Usar los Pads de Adoración con limitador integrado para evitar saturación (clipping) al cambiar de tono rápidamente.',
-    'Agregar notas opcionales directamente en cada Especial dentro de Plan de Servicio y ver el estado de licencia Pro actualizado al instante.',
-    'Recibir traducciones en vivo más estables en /traducir con cambio inmediato de idioma y reconexión progresiva.',
+    'Usar el nuevo motor Deepgram Streaming (Tiempo Real · tipo Zoom) desde Copiloto IA con transcripción palabra por palabra y respaldo automático a Whisper Local.',
+    'Abrir la nueva sección Atril / Músicos en la barra izquierda (sincronizada con Alabanzas sin duplicar letras) con Pads de Adoración, Escala Diatónica, transposición y Metrónomo + Tap Tempo offline.',
+    'Exportar tus alabanzas en PDF (para imprimir) o copiar la letra limpia para WhatsApp, además del respaldo en JSON.',
+    'Marcar párrafos específicos en Mensajes para reproducirlos en Lectura Continua en bucle real y abrir el nuevo botón TEMA / PUNTOS directo en Biblia.',
   ],
   correcciones: [
-    'Endurecimiento del proxy Cloudflare (lista blanca en targetLang, validación real de tamaño de audio, CORS y hash SHA-256).',
-    'Prevención de doble envío y auto-scroll inteligente en Mensajería Interna WiFi (ChatIntercomView).',
+    'Al guardar cambios en una alabanza, la vista se actualiza al instante y el editor ya no se cierra al hacer clic afuera.',
+    'Corregido el resaltado amarillo por subcadena en Mensajes (ya no marca "en" dentro de "Señor") y el bucle HTTP 429 de Whisper Cloud.',
   ],
   tenEnCuenta: [
+    'Para usar Deepgram Streaming, selecciona ese motor en Copiloto IA y pega tu API Key (se guarda solo en tu PC local).',
     'Tus alabanzas propias, correcciones e imágenes locales siguen resguardadas fuera de la carpeta de instalación (userData) al actualizar.',
-    'Si deseas actualizar también tu proxy Cloudflare en producción, vuelve a ejecutar "npx wrangler deploy" en cloud/ai-proxy.',
   ],
 };
 
