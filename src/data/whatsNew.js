@@ -1,21 +1,21 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.0.8',
-  titulo: 'Vision ICLVD v1.0.8',
-  subtitulo: 'Deepgram Streaming (Tiempo Real), nueva sección Atril / Músicos, Bucle en Mensajes y pulido general',
+  version: '1.0.9',
+  titulo: 'Vision ICLVD v1.0.9',
+  subtitulo: 'Nueva colección separada de Oscar Galdona (81 sermones · 14,136 párrafos) en Mensajes',
   puedesHacer: [
-    'Usar el nuevo motor Deepgram Streaming (Tiempo Real · tipo Zoom) desde Copiloto IA con transcripción palabra por palabra y respaldo automático a Whisper Local.',
-    'Abrir la nueva sección Atril / Músicos en la barra izquierda (sincronizada con Alabanzas sin duplicar letras) con Pads de Adoración, Escala Diatónica, transposición y Metrónomo + Tap Tempo offline.',
-    'Exportar tus alabanzas en PDF (para imprimir) o copiar la letra limpia para WhatsApp, además del respaldo en JSON.',
-    'Marcar párrafos específicos en Mensajes para reproducirlos en Lectura Continua en bucle real y abrir el nuevo botón TEMA / PUNTOS directo en Biblia.',
+    'Alternar en Mensajes entre William Branham y Oscar Galdona con los nuevos botones superiores, manteniendo ambas colecciones completamente separadas.',
+    'Buscar por título y contenido en los 81 sermones de Oscar Galdona (reordenados correctamente desde sus folletos de impresión) con resaltado automático.',
+    'Filtrar dinámicamente por año, saltar directo al párrafo exacto, proyectar en vivo, añadir a la Lista de Culto y usar Lectura Continua.',
+    'Seguir disfrutando de un arranque rápido gracias a la carga diferida (lazy chunk) de la nueva colección.',
   ],
   correcciones: [
-    'Al guardar cambios en una alabanza, la vista se actualiza al instante y el editor ya no se cierra al hacer clic afuera.',
-    'Corregido el resaltado amarillo por subcadena en Mensajes (ya no marca "en" dentro de "Señor") y el bucle HTTP 429 de Whisper Cloud.',
+    'Excluidos los 2 PDFs escaneados sin texto para evitar entradas vacías en el listado.',
+    'División inteligente de párrafos extensos en bloques cómodos para lectura y proyección.',
   ],
   tenEnCuenta: [
-    'Para usar Deepgram Streaming, selecciona ese motor en Copiloto IA y pega tu API Key (se guarda solo en tu PC local).',
+    'Las bases de William Branham (SQLite FTS5) y Oscar Galdona funcionan por separado y no se mezclan en búsquedas ni listas.',
     'Tus alabanzas propias, correcciones e imágenes locales siguen resguardadas fuera de la carpeta de instalación (userData) al actualizar.',
   ],
 };

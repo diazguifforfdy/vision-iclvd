@@ -1,14 +1,14 @@
 {
-  "version": "1.0.8",
-  "tag": "v1.0.8",
-  "releaseName": "Vision ICLVD v1.0.8",
-  "releaseDate": "2026-12-27",
+  "version": "1.0.9",
+  "tag": "v1.0.9",
+  "releaseName": "Vision ICLVD v1.0.9",
+  "releaseDate": "2026-12-29",
   "downloadUrl": "https://vision-iclvd.vercel.app/",
   "downloads": {
-    "win": "https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.8/Vision-ICLVD-Setup-1.0.8.exe",
-    "mac": "https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.8/Vision-ICLVD-1.0.8-arm64.dmg",
-    "macIntel": "https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.8/Vision-ICLVD-1.0.8.dmg",
+    "win": "https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.9/Vision-ICLVD-Setup-1.0.9.exe",
+    "mac": "https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.9/Vision-ICLVD-1.0.9-arm64.dmg",
+    "macIntel": "https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.9/Vision-ICLVD-1.0.9.dmg",
     "page": "https://vision-iclvd.vercel.app/"
   },
-  "releaseNotes": "## Vision ICLVD v1.0.8\n- **Deepgram Streaming (Tiempo Real · tipo Zoom):** transcripción palabra por palabra por WebSocket PCM16 con respaldo automático a Whisper Local y fix del bucle 429.\n- **Nueva sección Atril / Músicos:** sincronizada con Alabanzas (sin duplicar letras), con Escala Diatónica, transposición, Pads y Metrónomo + Tap Tempo offline.\n- **Alabanzas & Proyector:** actualización instantánea al guardar, exportación PDF/WhatsApp/JSON, sin cierre accidental al clic fuera y auto-fit más amplio.\n- **Mensajes, Biblia y Avisos:** resaltado de palabra completa, bucle real de párrafos en Lectura Continua, modal Tema/Puntos en Biblia y Consola de Avisos más limpia."
+  "releaseNotes": "## Vision ICLVD v1.0.9\n- **Nueva colección separada — Oscar Galdona:** 81 sermones y 14,136 párrafos limpios integrados en Mensajes con botón propio (`William Branham` | `Oscar Galdona`), sin mezclar las bases.\n- **Carga diferida (lazy):** chunk independiente para no afectar la velocidad de inicio de la app.\n- **Mismas herramientas de Folletos:** búsqueda instantánea por título y contenido con resaltado `[[...]]`, filtro dinámico por año, salto exacto al párrafo, proyección y Lectura Continua."
 }

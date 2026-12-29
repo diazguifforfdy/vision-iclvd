@@ -11,20 +11,20 @@ window.VISION_CONFIG = {
 
   // Versión de respaldo si GitHub API alcanza límite de consultas en la red del visitante
   fallbackRelease: {
-    tag: 'v1.0.8',
-    name: 'Vision ICLVD v1.0.8 — Deepgram Streaming, Atril / Músicos y Bucle en Mensajes',
-    date: '2026-12-27',
+    tag: 'v1.0.9',
+    name: 'Vision ICLVD v1.0.9 — Nueva colección Oscar Galdona en Mensajes',
+    date: '2026-12-29',
     sizeMB: '150.0 MB',
     downloadUrl:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.8/Vision-ICLVD-Setup-1.0.8.exe',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.9/Vision-ICLVD-Setup-1.0.9.exe',
     winExe:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.8/Vision-ICLVD-Setup-1.0.8.exe',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.9/Vision-ICLVD-Setup-1.0.9.exe',
     macArmDmg:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.8/Vision-ICLVD-1.0.8-arm64.dmg',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.9/Vision-ICLVD-1.0.9-arm64.dmg',
     macIntelDmg:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.8/Vision-ICLVD-1.0.8.dmg',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.9/Vision-ICLVD-1.0.9.dmg',
     releaseUrl:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/tag/v1.0.8',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/tag/v1.0.9',
   },
 
   // === ENLACES DE TU COMUNIDAD Y SOPORTE ===

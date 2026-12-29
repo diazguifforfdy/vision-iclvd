@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react';
 import { useStore } from '../../store';
+import { oscarGaldonaApi } from '../../utils/oscarGaldonaStore';
 import {
   Search, X, FileText, BookMarked, ListPlus, Upload, RotateCcw, Database,
   Play, Pause, ChevronUp, ChevronDown, Square, ScrollText, Gauge, Radio,
@@ -10,6 +11,7 @@ const PAGE_STEP = 50;
 
 // Conserva el estado de navegación en sesión al cambiar de pestaña y volver a Mensajes
 const mensajesSessionCache = {
+  coleccion: 'branham',
   termino: '',
   resultados: [],
   anio: '',
@@ -161,7 +163,39 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
   const jumpTeleprompterToParagraph = useStore((s) => s.jumpTeleprompterToParagraph);
   const resetTeleprompterPosition = useStore((s) => s.resetTeleprompterPosition);
   const stopTeleprompter = useStore((s) => s.stopTeleprompter);
-  const api = window.electronAPI?.mensajes;
+  const [coleccion, setColeccion] = useState(() => mensajesSessionCache.coleccion || 'branham');
+  const api = coleccion === 'oscar_galdona' ? oscarGaldonaApi : window.electronAPI?.mensajes;
+  const [ogYears, setOgYears] = useState([]);
+
+  useEffect(() => {
+    if (coleccion === 'oscar_galdona') {
+      oscarGaldonaApi.getYears().then(setOgYears).catch(() => {});
+    }
+  }, [coleccion]);
+
+  const cambiarColeccion = (next) => {
+    if (next === coleccion) return;
+    mensajesSessionCache.coleccion = next;
+    mensajesSessionCache.termino = '';
+    mensajesSessionCache.resultados = [];
+    mensajesSessionCache.anio = '';
+    mensajesSessionCache.fuenteFiltro = '';
+    mensajesSessionCache.abierto = null;
+    mensajesSessionCache.parrafoActivoNumero = null;
+    mensajesSessionCache.busquedaMatch = null;
+    mensajesSessionCache.listScrollTop = 0;
+    mensajesSessionCache.readerScrollTop = 0;
+    setColeccion(next);
+    setTermino('');
+    setResultados([]);
+    setAnio('');
+    setFuenteFiltro('');
+    setAbierto(null);
+    setParrafoActivoNumero(null);
+    setBusquedaMatch(null);
+    setParrafoObjetivo(null);
+    setError(null);
+  };
 
   const [termino, setTermino] = useState(() => mensajesSessionCache.termino);
   const [resultados, setResultados] = useState(() => mensajesSessionCache.resultados);
@@ -628,13 +662,45 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden min-w-0">
-      {/* (a) Buscador + selector de año */}
-      <div className="bg-zinc-900/50 border-b border-zinc-800 px-6 py-3 flex items-center gap-3">
+      {/* (a) Selector de colección (separado) + Buscador + selector de año */}
+      <div className="bg-zinc-900/50 border-b border-zinc-800 px-6 py-3 flex flex-wrap items-center gap-3">
+        <div
+          className="inline-flex items-center p-0.5 rounded-xl bg-zinc-950/90 border border-zinc-800 shrink-0"
+          role="tablist"
+          aria-label="Colección de mensajes"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={coleccion === 'branham'}
+            onClick={() => cambiarColeccion('branham')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+              coleccion === 'branham'
+                ? 'bg-emerald-600 text-white shadow'
+                : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            William Branham
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={coleccion === 'oscar_galdona'}
+            onClick={() => cambiarColeccion('oscar_galdona')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+              coleccion === 'oscar_galdona'
+                ? 'bg-amber-600 text-white shadow'
+                : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            Oscar Galdona
+          </button>
+        </div>
         <div className="relative flex-1 max-w-xl">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" size={18} />
           <input
             type="text"
-            placeholder="Buscar en los mensajes..."
+            placeholder={coleccion === 'oscar_galdona' ? 'Buscar en Oscar Galdona...' : 'Buscar en los mensajes...'}
             value={termino}
             onChange={(e) => setTermino(e.target.value)}
             className="w-full h-9 bg-zinc-900/60 border border-zinc-800 rounded-lg pl-10 pr-8 text-sm outline-none focus:border-blue-500 transition-all"
@@ -651,16 +717,18 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
           className="bg-zinc-800/60 border border-zinc-700 rounded-xl p-2 text-sm outline-none"
         >
           <option value="">Todos los años</option>
-          {ANIOS.map((a) => <option key={a} value={a}>{a}</option>)}
+          {(coleccion === 'oscar_galdona' ? ogYears : ANIOS).map((a) => <option key={a} value={a}>{a}</option>)}
         </select>
-        <select
-          value={fuenteFiltro}
-          onChange={(e) => setFuenteFiltro(e.target.value)}
-          className="bg-zinc-800/60 border border-zinc-700 rounded-xl p-2 text-sm outline-none"
-        >
-          <option value="">Todas las fuentes</option>
-          {fuentes.map((f) => <option key={f} value={f}>{f}</option>)}
-        </select>
+        {coleccion === 'branham' && (
+          <select
+            value={fuenteFiltro}
+            onChange={(e) => setFuenteFiltro(e.target.value)}
+            className="bg-zinc-800/60 border border-zinc-700 rounded-xl p-2 text-sm outline-none"
+          >
+            <option value="">Todas las fuentes</option>
+            {fuentes.map((f) => <option key={f} value={f}>{f}</option>)}
+          </select>
+        )}
         {api?.importDb && (
           <button
             type="button"
@@ -690,7 +758,10 @@ export default function MensajesView({ listWidth = 400, onListSplitterDown, exte
             </div>
             {!termino.trim() && (
               <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
-                {['', '1947', '1951', '1954', '1957', '1960', '1962', '1963', '1964', '1965'].map((y) => (
+                {(coleccion === 'oscar_galdona'
+                  ? ['', ...ogYears.slice(0, 9)]
+                  : ['', '1947', '1951', '1954', '1957', '1960', '1962', '1963', '1964', '1965']
+                ).map((y) => (
                   <button
                     key={y || 'all'}
                     type="button"

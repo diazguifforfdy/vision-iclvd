@@ -1,3 +1,14 @@
+## Vision ICLVD v1.0.9 — Nueva Colección Separada: Oscar Galdona (81 Sermones)
+
+- **Mensajes / Folletos — Oscar Galdona (colección independiente):**
+  - Nuevo selector superior **`William Branham`** | **`Oscar Galdona`** dentro de la sección de Mensajes para mantener ambas bibliotecas completamente separadas.
+  - **81 sermones completos** y **14,136 párrafos limpios**, extraídos y reordenados automáticamente desde sus folletos de impresión (2-en-1).
+  - Mismas herramientas que los demás folletos: búsqueda instantánea por título y contenido con resaltado `[[...]]`, filtro dinámico por año, salto automático al párrafo exacto, proyección, Lista de Culto y Lectura Continua.
+  - Carga diferida en chunk independiente para no afectar el tiempo de inicio de Vision ICLVD.
+  - Excluidos 2 PDFs escaneados sin texto (`DADLE VOSOTROS DE COMER.pdf` y `TESTIMONIO DE UNA MONJA_.pdf`).
+
+---
+
 ## Vision ICLVD v1.0.8 — Deepgram Streaming (Tiempo Real), Atril / Músicos, Bucle en Mensajes y Pulido General
 
 - **IA en Vivo — Deepgram Streaming (estilo Zoom):**
