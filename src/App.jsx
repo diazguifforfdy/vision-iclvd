@@ -84,6 +84,7 @@ import ConsolaAlertas from './components/operator/ConsolaAlertas';
 import AtrilView from './components/operator/AtrilView';
 import SermonThemeModal from './components/operator/SermonThemeModal';
 import ChatIntercomView, { CHAT_CHANNEL_LABELS } from './components/operator/ChatIntercomView';
+import { APP_MODES, getAppMode, setAppMode } from './utils/appMode';
 import PanelServicio from './components/operator/PanelServicio';
 import SettingsDrawer from './components/operator/SettingsDrawer';
 import PlanServicioView from './components/operator/PlanServicioView';
@@ -382,7 +383,21 @@ function Operador() {
   // ═══════════════════════════════════════════════════════════════════════
   // SECCIÓN 1: ESTADOS DE INTERFAZ (UI)
   // ═══════════════════════════════════════════════════════════════════════
-  const [activeTab, setActiveTab] = useState('canciones');
+  const [activeTab, setActiveTab] = useState(() => (getAppMode() === APP_MODES.GREY ? 'biblias' : 'canciones'));
+  const [appMode, setAppModeState] = useState(() => getAppMode());
+  const isGreyMode = appMode === APP_MODES.GREY;
+  const toggleAppMode = () => {
+    const next = setAppMode(isGreyMode ? APP_MODES.CABINA : APP_MODES.GREY);
+    setAppModeState(next);
+    if (next === APP_MODES.GREY && !['biblias', 'mensajes', 'chat'].includes(activeTab)) {
+      setActiveTab('biblias');
+    }
+    mostrarAviso(
+      next === APP_MODES.GREY
+        ? 'Visión Grey activado — modo estudio dedicado al Pastor.'
+        : 'Modo Cabina activado — herramientas completas de proyección.'
+    );
+  };
   const [searchCanciones, setSearchCanciones] = useState('');
   const [searchBiblia, setSearchBiblia] = useState('');
   const [segmentLongVerses, setSegmentLongVerses] = useState(true);
@@ -2313,48 +2328,56 @@ function Operador() {
           />
         </button>
         
-        <button onClick={() => setActiveTab('canciones')} title="Canciones e Himnarios"
-          className={`p-3.5 rounded-2xl transition-all ${activeTab === 'canciones' ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
-          <Music size={21} />
-        </button>
+        {!isGreyMode && (
+          <button onClick={() => setActiveTab('canciones')} title="Canciones e Himnarios"
+            className={`p-3.5 rounded-2xl transition-all ${activeTab === 'canciones' ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
+            <Music size={21} />
+          </button>
+        )}
         
         <button onClick={() => setActiveTab('biblias')} title="Biblia (Español / Bilingüe)"
           className={`p-3.5 rounded-2xl transition-all ${activeTab === 'biblias' ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
           <BookOpen size={21} />
         </button>
 
-        <button onClick={() => setActiveTab('images')} title="Media, Ambientes y Fondos"
-          className={`p-3.5 rounded-2xl transition-all ${activeTab === 'images' ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
-          <Image size={21} />
-        </button>
+        {!isGreyMode && (
+          <button onClick={() => setActiveTab('images')} title="Media, Ambientes y Fondos"
+            className={`p-3.5 rounded-2xl transition-all ${activeTab === 'images' ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
+            <Image size={21} />
+          </button>
+        )}
 
-        <button onClick={() => setActiveTab('mensajes')} title="Mensajes (Base FTS5)"
+        <button onClick={() => setActiveTab('mensajes')} title="Mensajes (William Branham / Oscar Galdona)"
           className={`p-3.5 rounded-2xl transition-all ${activeTab === 'mensajes' ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
           <FileText size={21} />
         </button>
 
-        <button onClick={() => setActiveTab('plan')} title="Plan de Servicio, Cronograma y Atril con Acordes"
-          className={`p-3.5 rounded-2xl transition-all ${activeTab === 'plan' ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/45 shadow-[0_0_20px_rgba(245,158,11,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
-          <Calendar size={21} />
-        </button>
+        {!isGreyMode && (
+          <>
+            <button onClick={() => setActiveTab('plan')} title="Plan de Servicio, Cronograma y Atril con Acordes"
+              className={`p-3.5 rounded-2xl transition-all ${activeTab === 'plan' ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/45 shadow-[0_0_20px_rgba(245,158,11,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
+              <Calendar size={21} />
+            </button>
 
-        <button onClick={() => setActiveTab('atril')} title="Atril / Músicos (Acordes, Escala, Pads y Metrónomo)"
-          className={`p-3.5 rounded-2xl transition-all ${activeTab === 'atril' ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/45 shadow-[0_0_20px_rgba(245,158,11,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
-          <ListMusic size={21} />
-        </button>
+            <button onClick={() => setActiveTab('atril')} title="Atril / Músicos (Acordes, Escala, Pads y Metrónomo)"
+              className={`p-3.5 rounded-2xl transition-all ${activeTab === 'atril' ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/45 shadow-[0_0_20px_rgba(245,158,11,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
+              <ListMusic size={21} />
+            </button>
 
-        <button onClick={() => setActiveTab('alertas')} title="Alertas y Notas"
-          className={`p-3.5 rounded-2xl transition-all ${activeTab === 'alertas' ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
-          <Megaphone size={21} />
-        </button>
+            <button onClick={() => setActiveTab('alertas')} title="Alertas y Notas"
+              className={`p-3.5 rounded-2xl transition-all ${activeTab === 'alertas' ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
+              <Megaphone size={21} />
+            </button>
 
-        <button onClick={() => setActiveTab('asistente')} title="Copiloto IA (Audio en Vivo · Alabanzas, Biblia y Folletos)"
-          className={`relative p-3.5 rounded-2xl transition-all ${activeTab === 'asistente' ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
-          <Mic size={21} />
-          {assistantStatus.listening && (
-            <span className="absolute top-2 right-2 w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse ring-2 ring-[#070a0f]" />
-          )}
-        </button>
+            <button onClick={() => setActiveTab('asistente')} title="Copiloto IA (Audio en Vivo · Alabanzas, Biblia y Folletos)"
+              className={`relative p-3.5 rounded-2xl transition-all ${activeTab === 'asistente' ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
+              <Mic size={21} />
+              {assistantStatus.listening && (
+                <span className="absolute top-2 right-2 w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse ring-2 ring-[#070a0f]" />
+              )}
+            </button>
+          </>
+        )}
 
         <button onClick={() => setActiveTab('chat')} title="Mensajería Interna WiFi (Chat con Músicos y Pastor)"
           className={`relative p-3.5 rounded-2xl transition-all ${activeTab === 'chat' ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 shadow-[0_0_20px_rgba(16,185,129,0.18)]' : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200'}`}>
@@ -2369,15 +2392,29 @@ function Operador() {
         <div className="mt-auto flex flex-col gap-2.5 pb-2">
           <button
             type="button"
+            onClick={toggleAppMode}
+            title={isGreyMode ? 'Volver a modo Cabina (Vision ICLVD completo)' : 'Cambiar a Visión Grey (modo estudio para el Pastor)'}
+            className={`px-1.5 py-2.5 rounded-2xl text-[9px] font-extrabold uppercase tracking-wider leading-tight text-center transition-all border ${
+              isGreyMode
+                ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 hover:bg-amber-500/30'
+                : 'bg-white/[0.03] border-white/[0.08] text-zinc-400 hover:bg-amber-500/15 hover:text-amber-200 hover:border-amber-500/35'
+            }`}
+          >
+            {isGreyMode ? 'Cabina' : 'Grey'}
+          </button>
+          <button
+            type="button"
             onClick={() => setShowOnboarding(true)}
             title="Guía rápida interactiva y tips de uso"
             className="p-3 rounded-2xl transition-all bg-white/[0.03] text-zinc-400 hover:bg-emerald-500/15 hover:text-emerald-300"
           >
             <HelpCircle size={20} />
           </button>
-          <button onClick={toggleBlackout} title="Blackout (B)" className={`p-3.5 rounded-2xl transition-all ${isBlackout ? 'bg-red-600/90 text-white shadow-lg shadow-red-600/25' : 'bg-white/[0.04] text-zinc-400 hover:bg-white/[0.08] hover:text-white'}`}>
-            <MonitorOff size={21} />
-          </button>
+          {!isGreyMode && (
+            <button onClick={toggleBlackout} title="Blackout (B)" className={`p-3.5 rounded-2xl transition-all ${isBlackout ? 'bg-red-600/90 text-white shadow-lg shadow-red-600/25' : 'bg-white/[0.04] text-zinc-400 hover:bg-white/[0.08] hover:text-white'}`}>
+              <MonitorOff size={21} />
+            </button>
+          )}
         </div>
       </nav>
 
@@ -2514,6 +2551,12 @@ function Operador() {
           )}
 
           <div className="flex items-center gap-2 ml-auto shrink-0">
+            {isGreyMode && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[11px] font-extrabold uppercase tracking-wider">
+                Visión Grey · Pastor
+              </span>
+            )}
+            {!isGreyMode && (
             <div className={`inline-flex items-center rounded-lg border text-xs font-semibold overflow-hidden transition ${
               assistantStatus.listening
                 ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-200'
@@ -2539,6 +2582,7 @@ function Operador() {
                 </button>
               )}
             </div>
+            )}
             <RecordingHeaderPill onOpenRecorder={() => setActiveTab('alertas')} />
             {displays.length > 1 && (
               <select
@@ -2629,6 +2673,7 @@ function Operador() {
               remoteClientsCount={(remoteStatus.clients || []).length}
               onOpenRemoteSettings={abrirAjustesRemoto}
               onOpenPlanTab={() => setActiveTab('plan')}
+              isGreyMode={isGreyMode}
             />
           </aside>
         </div>
@@ -3847,6 +3892,7 @@ function Operador() {
               remoteClientsCount={(remoteStatus.clients || []).length}
               onOpenRemoteSettings={abrirAjustesRemoto}
               onOpenPlanTab={() => setActiveTab('plan')}
+              isGreyMode={isGreyMode}
             />
           </aside>
 
@@ -3924,6 +3970,7 @@ function Operador() {
             remoteClientsCount={(remoteStatus.clients || []).length}
             onOpenRemoteSettings={abrirAjustesRemoto}
             onOpenPlanTab={() => setActiveTab('plan')}
+            isGreyMode={isGreyMode}
           />
         </aside>
       </div>

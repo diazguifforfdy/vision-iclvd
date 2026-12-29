@@ -11,20 +11,20 @@ window.VISION_CONFIG = {
 
   // Versión de respaldo si GitHub API alcanza límite de consultas en la red del visitante
   fallbackRelease: {
-    tag: 'v1.0.9',
-    name: 'Vision ICLVD v1.0.9 — Nueva colección Oscar Galdona en Mensajes',
+    tag: 'v1.0.10',
+    name: 'Vision ICLVD v1.0.10 — Visión Grey (Modo Pastor / Estudio)',
     date: '2026-12-29',
     sizeMB: '150.0 MB',
     downloadUrl:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.9/Vision-ICLVD-Setup-1.0.9.exe',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.10/Vision-ICLVD-Setup-1.0.10.exe',
     winExe:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.9/Vision-ICLVD-Setup-1.0.9.exe',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.10/Vision-ICLVD-Setup-1.0.10.exe',
     macArmDmg:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.9/Vision-ICLVD-1.0.9-arm64.dmg',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.10/Vision-ICLVD-1.0.10-arm64.dmg',
     macIntelDmg:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.9/Vision-ICLVD-1.0.9.dmg',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/download/v1.0.10/Vision-ICLVD-1.0.10.dmg',
     releaseUrl:
-      'https://github.com/diazguifforfdy/vision-iclvd/releases/tag/v1.0.9',
+      'https://github.com/diazguifforfdy/vision-iclvd/releases/tag/v1.0.10',
   },
 
   // === ENLACES DE TU COMUNIDAD Y SOPORTE ===

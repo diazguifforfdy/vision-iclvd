@@ -1,3 +1,13 @@
+## Vision ICLVD v1.0.10 — Nuevo Modo Visión Grey (Pastor / Estudio)
+
+- **Visión Grey (Modo dedicado al Pastor):**
+  - Nuevo interruptor **`Grey` / `Cabina`** en la parte inferior de la barra lateral izquierda (persistido en `localStorage`).
+  - Al activar **`Visión Grey`**, se ocultan las herramientas técnicas (*Canciones*, *Media*, *Plan*, *Atril*, *Alertas*, *Copiloto IA*, *Blackout* y *Vista Previa*) dejando una interfaz limpia y enfocada en **Biblia**, **Mensajes** (*William Branham* + *Oscar Galdona*), **Orden del Sermón** y **Chat con Cabina**.
+- **Exportar / Importar Sermón (`.vision-culto.json`):**
+  - Nuevos botones **`Enviar` / `Exp.`** e **`Imp.`** en el panel derecho para preparar el estudio desde casa, enviarlo por WhatsApp o USB y cargarlo en Cabina en 1 clic.
+
+---
+
 ## Vision ICLVD v1.0.9 — Nueva Colección Separada: Oscar Galdona (81 Sermones)
 
 - **Mensajes / Folletos — Oscar Galdona (colección independiente):**

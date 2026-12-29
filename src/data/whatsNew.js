@@ -1,21 +1,21 @@
 // Novedades integradas en la app ("Qué hay de nuevo") y parser seguro de Release Notes de GitHub.
 
 export const CURRENT_RELEASE_INFO = {
-  version: '1.0.9',
-  titulo: 'Vision ICLVD v1.0.9',
-  subtitulo: 'Nueva colección separada de Oscar Galdona (81 sermones · 14,136 párrafos) en Mensajes',
+  version: '1.0.10',
+  titulo: 'Vision ICLVD v1.0.10',
+  subtitulo: 'Nuevo modo Visión Grey dedicado al estudio y preparación de sermones del Pastor',
   puedesHacer: [
-    'Alternar en Mensajes entre William Branham y Oscar Galdona con los nuevos botones superiores, manteniendo ambas colecciones completamente separadas.',
-    'Buscar por título y contenido en los 81 sermones de Oscar Galdona (reordenados correctamente desde sus folletos de impresión) con resaltado automático.',
-    'Filtrar dinámicamente por año, saltar directo al párrafo exacto, proyectar en vivo, añadir a la Lista de Culto y usar Lectura Continua.',
-    'Seguir disfrutando de un arranque rápido gracias a la carga diferida (lazy chunk) de la nueva colección.',
+    'Activar Visión Grey desde el botón inferior Grey / Cabina en la barra izquierda para tener una interfaz limpia enfocada solo en Biblia, Mensajes (William Branham + Oscar Galdona), Orden del Sermón y Chat con Cabina.',
+    'Exportar tu estudio o lista de predicación como archivo .vision-culto.json con el botón Enviar / Exp. y compartirlo por WhatsApp o USB.',
+    'Importar el archivo en Cabina con el botón Imp. para cargar al instante las citas bíblicas y párrafos preparados por el Pastor.',
+    'Volver a modo Cabina en 1 clic cuando necesites el proyector, himnarios, Atril, multimedia o Copiloto IA.',
   ],
   correcciones: [
-    'Excluidos los 2 PDFs escaneados sin texto para evitar entradas vacías en el listado.',
-    'División inteligente de párrafos extensos en bloques cómodos para lectura y proyección.',
+    'La Vista Previa del proyector y los botones técnicos (Blackout, IA, Multimedia) se ocultan automáticamente en Visión Grey para ofrecer más espacio de lectura.',
+    'Mismo código y misma base de datos para ambos modos: cualquier mejora se refleja automáticamente en Cabina y en Visión Grey.',
   ],
   tenEnCuenta: [
-    'Las bases de William Branham (SQLite FTS5) y Oscar Galdona funcionan por separado y no se mezclan en búsquedas ni listas.',
+    'El modo seleccionado (Grey o Cabina) se recuerda automáticamente al volver a abrir la aplicación.',
     'Tus alabanzas propias, correcciones e imágenes locales siguen resguardadas fuera de la carpeta de instalación (userData) al actualizar.',
   ],
 };

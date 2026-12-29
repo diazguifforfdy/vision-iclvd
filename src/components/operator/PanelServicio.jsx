@@ -1,12 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useRef } from 'react';
 import {
   Type, Monitor, ListMusic, ChevronUp, ChevronDown, Trash2, Maximize2, Minimize2,
-  Wifi, Clock, GripVertical,
+  Wifi, Clock, GripVertical, Download, Upload,
 } from 'lucide-react';
 import { useStore } from '../../store';
 import BackgroundMediaLayer from '../BackgroundMediaLayer';
 import { tipoLabelLista, tipoBadgeClassLista } from '../../utils/songUtils';
 import { stripChords } from '../../utils/chords';
+import { downloadSermonPackJson, parseSermonPack } from '../../utils/appMode';
 
 function addMinutes(hhmm, deltaMin) {
   const [hStr, mStr] = String(hhmm || '19:00').split(':');
@@ -24,6 +25,7 @@ export default function PanelServicio({
   remoteClientsCount = 0,
   onOpenRemoteSettings = null,
   onOpenPlanTab = null,
+  isGreyMode = false,
 }) {
   const {
     texto, titulo, textoSecundario, tituloSecundario, etiquetaSeccion, fondo,
@@ -38,6 +40,31 @@ export default function PanelServicio({
   const [selectedItemId, setSelectedItemId] = useState(null);
   const [dragIndex, setDragIndex] = useState(null);
   const [dropIndex, setDropIndex] = useState(null);
+  const sermonFileInputRef = useRef(null);
+
+  const exportarSermon = () => {
+    const ok = downloadSermonPackJson(listaCulto, planServicio);
+    if (!ok) {
+      window.alert('Agrega al menos un versículo o párrafo a la lista antes de exportar.');
+    }
+  };
+
+  const importarSermon = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseSermonPack(text);
+      if (!parsed.ok) {
+        window.alert(parsed.error || 'Archivo inválido.');
+        return;
+      }
+      reemplazarListaCulto(parsed.items);
+    } catch {
+      window.alert('No se pudo leer el archivo seleccionado.');
+    }
+  };
 
   const guardarLista = async () => {
     if (!window.electronAPI?.saveSetlist) return;
@@ -120,7 +147,8 @@ export default function PanelServicio({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 gap-3 overflow-hidden">
-      {/* Vista previa en tiempo real (compactable para ampliar la Lista de Culto) */}
+      {/* Vista previa en tiempo real (oculta en Visión Grey para dar más espacio al estudio del Pastor) */}
+      {!isGreyMode && (
       <div className="space-y-2 shrink-0">
         <div className="flex items-center justify-between">
           <h3 className="text-[11px] font-bold text-zinc-400 uppercase tracking-widest flex items-center gap-2">
@@ -260,36 +288,62 @@ export default function PanelServicio({
           </button>
         )}
       </div>
+      )}
 
       {/* Lista de Culto (ocupa todo el alto restante sin doble scroll + Arrastrar con el mouse) */}
       <div className="flex-1 min-h-0 flex flex-col bg-white/[0.025] rounded-2xl p-3 border border-white/[0.07] gap-2.5 overflow-hidden">
         <div className="flex items-center justify-between gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={onOpenPlanTab}
-            className="text-xs font-bold text-zinc-200 hover:text-emerald-300 uppercase flex items-center gap-1.5 transition truncate"
-            title="Abrir Plan de Servicio completo"
+            onClick={isGreyMode ? undefined : onOpenPlanTab}
+            className={`text-xs font-bold ${isGreyMode ? 'text-amber-300 cursor-default' : 'text-zinc-200 hover:text-emerald-300'} uppercase flex items-center gap-1.5 transition truncate`}
+            title={isGreyMode ? 'Orden de tu predicación / estudio (Visión Grey)' : 'Abrir Plan de Servicio completo'}
           >
-            <ListMusic size={14} className="shrink-0 text-emerald-400" />
-            <span>Lista de Culto</span>
+            <ListMusic size={14} className={`shrink-0 ${isGreyMode ? 'text-amber-400' : 'text-emerald-400'}`} />
+            <span>{isGreyMode ? 'Orden del Sermón' : 'Lista de Culto'}</span>
             <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-white/[0.08] text-zinc-300">
               {listaCulto.length}
             </span>
           </button>
 
           <div className="flex items-center gap-1 shrink-0">
+            <input
+              ref={sermonFileInputRef}
+              type="file"
+              accept=".json,.vision-culto.json"
+              className="hidden"
+              onChange={importarSermon}
+            />
             <button
               type="button"
-              onClick={() => setExpandList((v) => !v)}
-              className={`p-1 rounded-md border text-[10px] transition ${
-                expandList
-                  ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
-                  : 'border-zinc-700 text-zinc-400 hover:text-white hover:bg-zinc-800'
-              }`}
-              title={expandList ? 'Mostrar Vista Previa arriba' : 'Ampliar Lista de Culto para ver más pasos'}
+              onClick={exportarSermon}
+              className="inline-flex items-center gap-0.5 text-[10px] uppercase tracking-wider text-amber-300 hover:text-amber-200 font-bold px-1.5 py-0.5 rounded border border-amber-500/35 hover:bg-amber-500/15 transition"
+              title="Exportar orden de sermón/culto (.vision-culto.json) para enviar a Cabina"
             >
-              {expandList ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+              <Download size={10} /> {isGreyMode ? 'Enviar' : 'Exp.'}
             </button>
+            <button
+              type="button"
+              onClick={() => sermonFileInputRef.current?.click()}
+              className="inline-flex items-center gap-0.5 text-[10px] uppercase tracking-wider text-emerald-300 hover:text-emerald-200 font-bold px-1.5 py-0.5 rounded border border-emerald-500/35 hover:bg-emerald-500/15 transition"
+              title="Importar orden de sermón enviado desde Visión Grey (.vision-culto.json)"
+            >
+              <Upload size={10} /> Imp.
+            </button>
+            {!isGreyMode && (
+              <button
+                type="button"
+                onClick={() => setExpandList((v) => !v)}
+                className={`p-1 rounded-md border text-[10px] transition ${
+                  expandList
+                    ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                    : 'border-zinc-700 text-zinc-400 hover:text-white hover:bg-zinc-800'
+                }`}
+                title={expandList ? 'Mostrar Vista Previa arriba' : 'Ampliar Lista de Culto para ver más pasos'}
+              >
+                {expandList ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+              </button>
+            )}
             <button
               onClick={guardarLista}
               className="text-[10px] uppercase tracking-wider text-zinc-400 hover:text-white font-bold px-1.5 py-0.5 rounded border border-zinc-700 hover:bg-zinc-700/40 transition"
